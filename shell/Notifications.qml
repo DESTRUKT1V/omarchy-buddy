@@ -257,11 +257,11 @@ Scope {
     finishNote(item)
   }
 
-  // A waiting request's safe answer ("Ablehnen", SessionLogic.keyboardTarget),
+  // The shown request's safe answer ("Ablehnen", SessionLogic.keyboardTarget),
   // else the newest notification's first button, else its row, takes the
   // keyboard in the open view (Omarchy's notifications.keyboard, kept small).
   function keyboardFocus() {
-    var n = notes[0], ask = SessionLogic.keyboardTarget(app.sessions.asks)
+    var n = notes[0], ask = SessionLogic.keyboardTarget(app.sessions.currentAsk ? [app.sessions.currentAsk] : [])
     if (!ask && !n) return
     Theme.lostKey = ask || (liveActions(n).length ? "noteButton|history|" + n.key + "|0" : "note|" + n.group)
     if (Theme.clicks[Theme.lostKey] && Theme.clicks[Theme.lostKey].visible) Theme.refocus()

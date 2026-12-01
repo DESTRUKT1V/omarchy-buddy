@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "ToastLogic.js" as ToastLogic
+import "IslandLogic.js" as IslandLogic
 import "theme"
 
 // News from omarchy-buddy-say and omarchy-buddy-feed (system, coding, Kuma,
@@ -15,7 +16,7 @@ Scope {
   property var items: []
   property string raw: ""
   property real lastToasted: -1
-  property var unfolded: ({})  // the days (#183; false: closed) and cut-off texts (#248, "news|ID") the user opened, until it closes
+  property var unfolded: ({})  // the days (#183; false: closed), cut-off texts (#248, "news|ID") and the older days ("older", #397) the user opened, until it closes
   readonly property string historyMode: app.settings.values.history
 
   // The setting changed: lib/buddy.py moves the news to the place it wants
@@ -58,7 +59,8 @@ Scope {
       })
       if (fresh.length) { app.toasts.enqueue(fresh); lastToasted = newest; app.touch() }
     }
-    items = ToastLogic.listed(list)
+    // #397: older than a week stays out even when no feed has tidied news.json yet.
+    items = IslandLogic.newsKept(ToastLogic.listed(list), Date.now() / 1000)
   }
 
   FileView {

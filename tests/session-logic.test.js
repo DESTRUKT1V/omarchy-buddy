@@ -44,10 +44,6 @@ test("Zustand: offene Anfrage, im Terminal gefragt, still, fertig verblasst", ()
   assert.equal(L.stateOf(session({ state: "working", updated: NOW - 180 }), NOW), "working")
   assert.equal(L.stateOf(session({ state: "working", updated: NOW - 181 }), NOW), "stale")
   assert.equal(L.stateOf(session({ state: "done", updated: NOW - 601 }), NOW), "idle")
-  assert.equal(L.stateText(session({ state: "working", updated: NOW - 1200 }), NOW), "Claude ist seit 20 min still")
-  assert.equal(L.stateText(session({ state: "done", error: true }), NOW), "Claude: Fehler (API)")
-  assert.equal(L.stateText(session({ state: "needs" }), NOW), "Claude braucht dich")
-  assert.equal(L.stateText(session({ state: "working", agent: "codex" }), NOW), "Codex arbeitet")
 })
 
 test("Still: drei Minuten ohne Ereignis, bei einem Werkzeug mit eigenem Timeout länger", () => {
@@ -113,22 +109,7 @@ test("Warteschlange: die gezeigte Anfrage bleibt stehen, bis sie erledigt ist", 
   assert.equal(L.shownKey([], "a/1"), "")
 })
 
-test("Lange Sitzungsliste: fertige und stille ab der 8. eingeklappt", () => {
-  const list = []
-  for (let i = 0; i < 6; i++) list.push(session({ id: "w" + i, state: "working" }))
-  list.push(session({ id: "gone", state: "done", updated: NOW - 4000 }))   // nicht gezeigt, zählt nicht
-  for (let i = 0; i < 4; i++) list.push(session({ id: "d" + i, state: "done" }))
-  list.push(session({ id: "w9", state: "working" }))
-  assert.deepEqual(Object.keys(L.folded(list, NOW)), ["d1", "d2", "d3"])
-  assert.deepEqual(L.folded(list.slice(0, 8), NOW), {})
-  assert.deepEqual(Object.keys(L.folded(list, NOW, { d2: NOW })), ["d1", "d3"], "verborgene zählen nicht")
-})
-
 test("Texte: Zeile unter der Sitzung und Kurztext der Rückfrage", () => {
-  assert.equal(L.rowDetail(session({ state: "needs", tool: "Bash", detail: "rm x" }), NOW), "Bash: rm x")
-  assert.equal(L.rowDetail(session({ state: "needs", requests: [request("1", NOW + 5)] }), NOW), "")
-  assert.equal(L.rowDetail(session({ state: "working", prompt: "mach was" }), NOW), "„mach was“")
-  assert.equal(L.rowDetail(session({ state: "working" }), NOW), "")
   assert.equal(L.askText({ request: request("1", 0, { tool: "Edit", detail: "a.txt" }) }), "Edit: a.txt")
   assert.equal(L.askText({ request: null, session: session({ detail: "Claude needs your permission" }) }), "Claude needs your permission")
   assert.equal(L.askText({ request: null, session: session({}) }), "")
@@ -213,21 +194,16 @@ test("Laufband: Werkzeug in Worten, neuestes, mehrere Sitzungen", () => {
   assert.equal(L.ticker([session({ state: "done" })], NOW), "")
   assert.equal(L.currentTool(session({ state: "needs", running: a.running, requests: [request("r", NOW + 5)] }), NOW), null)
   assert.deepEqual(L.parseSessions(JSON.stringify({ s: { state: "working", running: [{ id: "t", tool: "Bash", at: 3 }] } }))[0].running,
-                   [{ id: "t", tool: "Bash", detail: "", agent: "", at: 3, timeout: 0 }])
-})
-
-test("Fehlertext aus dem Hook", () => {
-  assert.equal(L.stateText(session({ state: "done", error: true, errorText: "Limit erreicht" }), NOW), "Claude: Limit erreicht")
-  assert.equal(L.stateText(session({ state: "done", error: true }), NOW), "Claude: Fehler (API)")
+                   [{ id: "t", tool: "Bash", detail: "", agent: "", aid: "", at: 3, timeout: 0 }])
 })
 
 test("Nutzung: Kontext je Sitzung (die Limits zeigt Omarchys Agents-Panel)", () => {
   const u = L.parseUsage(JSON.stringify({ limits: { five_hour: { used: 81.6, resets: 1 } },
                                           sessions: { s: { context: 72 }, k: { context: 20 } } }))
   assert.deepEqual(Object.keys(u), ["sessions"])
-  assert.equal(L.contextText(u, { id: "s" }), "Kontext 72 %")
-  assert.equal(L.contextText(u, { id: "k" }), "")
-  assert.equal(L.contextText(u, { id: "fehlt" }), "")
+  assert.deepEqual(L.contextNote(u, { id: "s" }), { text: "Kontext 72 %", warn: true })
+  assert.deepEqual(L.contextNote(u, { id: "k" }), { text: "Kontext 20 %", warn: false })
+  assert.deepEqual(L.contextNote(u, { id: "fehlt" }), { text: "", warn: false })
   assert.equal(L.parseUsage('{"sessions": {"x": null}}').sessions.x.context, 0)
   assert.deepEqual(L.parseUsage("kaputt").sessions, {})
 })
@@ -394,8 +370,8 @@ test("Codex-Sitzungen: Agent, Name, Zeichen (#130)", () => {
 test("Codex unterbrochen (Escape): eigener Zustand bis zum nächsten Prompt (#130)", () => {
   const s = session({ state: "interrupted", agent: "codex", updated: NOW - 4000 })
   assert.equal(L.stateOf(s, NOW), "interrupted")
-  assert.equal(L.stateText(s, NOW), "Codex wurde unterbrochen")
-  assert.equal(L.stateText(s, NOW, "en"), "Codex was interrupted")
+  assert.equal(L.restText(s, NOW).text, "unterbrochen")
+  assert.equal(L.restText(s, NOW, "en").text, "interrupted")
   const order = L.sortSessions([s, session({ id: "w", state: "working" }), session({ id: "i", state: "idle" })], NOW)
   assert.deepEqual(order.map(x => x.state), ["working", "interrupted", "idle"])
 })
@@ -466,4 +442,285 @@ test("Tastatur (#193, B10): die sichere Antwort der ältesten Anfrage bekommt de
 test("Anfrage: Claudes Beschreibung kommt mit (#193, B9)", () => {
   const r = L.parseRequests([{ id: "1", detail: "rm -rf build/", description: "Build-Ordner leeren" }, { id: "2", detail: "ls" }])
   assert.deepEqual(r.map(x => x.description), ["Build-Ordner leeren", ""])
+})
+
+// #398: the stack of requests, its header, chips and context lines.
+const askOf = (sid, rid, fields) => ({ key: rid ? sid + "/" + rid : sid, session: session(Object.assign({ id: sid, name: sid }, fields)),
+                                       request: rid ? request(rid, NOW + 20, (fields || {}).req) : null })
+const marks = stack => stack.map(it => (it.done ? "-" : "") + it.key).join(" ")
+
+test("Stapel: Kopfzeile ist der Platz der gezeigten, Neue lassen die Gesamtzahl wachsen, leer beginnt neu", () => {
+  const a = askOf("a", "1"), b = askOf("b", "2"), c = askOf("c", "3"), d = askOf("d", "4")
+  let stack = L.stackNext([], [a])
+  assert.equal(L.stackHeader(stack, "a/1", "de"), "", "eine allein: keine Kopfzeile")
+  stack = L.stackNext(stack, [a, b, c])
+  assert.equal(L.stackHeader(stack, "a/1", "de"), "Rückfrage 1 von 3")
+  assert.equal(L.stackHeader(stack, "c/3", "de"), "Rückfrage 3 von 3", "ohne Antwort zur dritten geblättert (#399)")
+  assert.equal(L.chips(stack, "c/3", 5).chips.findIndex(ch => ch.current), 2, "Zahl und hervorgehobene Marke sagen dasselbe")
+  stack = L.stackNext(stack, [b, c])
+  assert.equal(marks(stack), "-a/1 b/2 c/3")
+  assert.equal(L.stackHeader(stack, "b/2", "de"), "Rückfrage 2 von 3", "der Reihe nach beantwortet: 1, 2, 3")
+  assert.equal(L.stackHeader(stack, "b/2", "en"), "Request 2 of 3")
+  assert.equal(L.stackHeader(stack, "a/1", "de"), "Rückfrage 2 von 3", "die gezeigte ist erledigt: die erste, die noch wartet")
+  stack = L.stackNext(stack, [b, c, d])
+  assert.equal(L.stackHeader(stack, "b/2", "de"), "Rückfrage 2 von 4", "neue dazu: Gesamtzahl wächst")
+  // die mittlere zuerst beantwortet: die erledigte zählt mit, c bleibt die dritte
+  assert.equal(L.stackHeader(L.stackNext(stack, [b, d]), "d/4", "de"), "Rückfrage 4 von 4")
+  assert.equal(L.stackHeader(L.stackNext(stack, [b, d]), "b/2", "de"), "Rückfrage 2 von 4")
+  stack = L.stackNext(stack, [d])
+  assert.equal(marks(stack), "-a/1 -b/2 -c/3 d/4")
+  assert.equal(L.stackHeader(stack, "d/4", "de"), "Rückfrage 4 von 4", "die letzte: Kopfzeile bleibt")
+  assert.deepEqual(L.stackNext(stack, []), [], "alles beantwortet: der Stapel beginnt neu")
+  assert.equal(L.stackHeader(L.stackNext([], [d]), "d/4", "de"), "")
+  assert.deepEqual(L.stackNext(stack, [d]), stack)
+})
+
+test("Stapel: verschwunden zählt als erledigt, abgelaufen geht im Terminal als dieselbe weiter", () => {
+  const a = askOf("a", "1"), a2 = askOf("a", "2"), b = askOf("b", "2"), c = askOf("c", "")
+  // Sitzung b endet (oder im Terminal beantwortet): erledigt, die Zahl läuft nie rückwärts
+  let stack = L.stackNext(L.stackNext([], [a, b, c]), [a, c])
+  assert.equal(marks(stack), "a/1 -b/2 c")
+  assert.equal(L.stackHeader(stack, "c", "de"), "Rückfrage 3 von 3")
+  // a/1 läuft ab: Sitzung a fragt jetzt im Terminal, dieselbe Rückfrage, nicht 3 von 4
+  stack = L.stackNext(stack, [c, askOf("a", "")])
+  assert.equal(marks(stack), "c -b/2 a")
+  assert.equal(L.stackHeader(stack, "a", "de"), "Rückfrage 3 von 3", "im Terminal weiter: dieselbe Rückfrage, nicht 4 von 4")
+  // zwei Anfragen einer Sitzung laufen ab: eine geht im Terminal weiter, die andere ist erledigt
+  stack = L.stackNext(L.stackNext([], [a, a2]), [askOf("a", "")])
+  assert.equal(marks(stack), "a -a/2")
+  // die Terminal-Frage verblasst (120 s still): erledigt
+  stack = L.stackNext(L.stackNext([], [a, c]), [a])
+  assert.equal(marks(stack), "a/1 -c")
+  // eine Terminal-Frage, die schon wartete, ersetzt keine abgelaufene Anfrage
+  stack = L.stackNext(L.stackNext([], [a, askOf("a", "")]), [askOf("a", "")])
+  assert.equal(marks(stack), "-a/1 a")
+})
+
+test("Marken: Beschriftung, Fenster um die gezeigte, +N, Ansage, Gleitrichtung", () => {
+  assert.equal(L.chipLabel(askOf("a", "1", { name: "karte-282", cwd: "/home/u/orca/workspaces/companion/karte-282/" })), "companion · karte-282")
+  assert.equal(L.chipLabel(askOf("a", "1", { name: "companion", cwd: "/home/u/Projects/companion" })), "companion")
+  assert.equal(L.chipLabel(askOf("a", "1", { name: "karte-282", cwd: "/w/workspaces/companion/karte-282", req: { agent: "Explore" } })), "karte-282 · Explore")
+  assert.equal(L.chipLabel(askOf("a", "", { name: "x", cwd: "" })), "x")
+  const list = [1, 2, 3, 4, 5, 6, 7].map(i => askOf("s" + i, "r"))
+  let stack = L.stackNext([], list)
+  let row = L.chips(stack.slice(0, 3), "s2/r", 5)
+  assert.deepEqual([row.before, row.after, row.chips.length], [0, 0, 3])
+  assert.deepEqual(row.chips.map(c => c.current), [false, true, false])
+  assert.equal(L.chips(stack.slice(0, 5), "s5/r", 5).chips.length, 5, "fünf passen noch alle")
+  row = L.chips(stack, "s1/r", 5)
+  assert.deepEqual([row.before, row.after, row.afterKey, row.beforeKey, row.chips.length], [0, 3, "s5/r", "", 4], "mehr als fünf: vier und +3")
+  row = L.chips(stack, "s4/r", 5)
+  assert.deepEqual([row.before, row.after, row.chips[0].key, row.beforeKey], [2, 1, "s3/r", "s2/r"])
+  row = L.chips(stack, "s7/r", 5)
+  assert.deepEqual([row.before, row.after, row.chips[3].current], [3, 0, true])
+  stack = L.stackNext(stack, list.slice(3))  // s1 bis s3 erledigt
+  row = L.chips(stack, "s7/r", 5)
+  assert.equal(row.beforeKey, "", "links nur Erledigte: +3 tut nichts")
+  assert.deepEqual(L.chips(stack, "s4/r", 5).chips.map(c => c.done), [true, false, false, false])
+  assert.equal(L.chips(stack, "weg", 5).chips.some(c => c.current), false)
+  assert.deepEqual(L.chipWidths([50, 80, 60], 300), [50, 80, 60], "alles passt: jede so breit wie ihr Text")
+  assert.deepEqual(L.chipWidths([40, 200, 60, 180], 300), [40, 100, 60, 100], "die kurzen bleiben, die langen teilen sich den Rest")
+  assert.deepEqual(L.chipWidths([100, 100], -5), [0, 0])
+  assert.deepEqual(L.chipWidths([], 100), [])
+  const chip = { agent: "codex", label: "web · main", done: false, current: false }
+  assert.equal(L.chipName(chip, "de"), "Zur Rückfrage von Codex, web · main")
+  assert.equal(L.chipName(Object.assign({}, chip, { current: true }), "de"), "Rückfrage von Codex, web · main, wird gezeigt")
+  assert.equal(L.chipName(Object.assign({}, chip, { done: true }), "en"), "Request from Codex, web · main, done")
+  assert.equal(L.slideDir(stack, "s4/r", "s6/r"), 1)
+  assert.equal(L.slideDir(stack, "s6/r", "s4/r"), -1)
+  assert.equal(L.slideDir(stack, "s1/r", "s4/r"), 1, "die beantwortete geht nach vorn raus")
+  assert.equal(L.slideDir(stack, "weg", "s4/r"), 1)
+})
+
+test("Kontext: wer fragt und seit wann, Aufgabe, letzter Schritt; ohne Angabe keine Zeile", () => {
+  const perm = askOf("a", "1", { agent: "claude", since: NOW - 250, prompt: "Kreis bauen", req: { kind: "permission", agent: "Explore" },
+                                 last: [{ tool: "Bash", detail: "npm test", agent: "" }, { tool: "Read", detail: "/x/shell/Pager.qml", agent: "Explore" }] })
+  const whoText = (ask, now, lang, usage) => { const w = L.askWho(ask, now, lang, usage); return w.who + w.since + w.context }
+  assert.equal(whoText(perm, NOW, "de"), "Claude · Subagent Explore · arbeitet seit 4 min")
+  assert.equal(whoText(perm, NOW - 220, "en"), "Claude · subagent Explore · working for 30 s")
+  // #399: der Füllstand immer, wo er bekannt ist; hervorgehoben ab der Schwelle der Sitzungszeile
+  const usage = pct => L.parseUsage(JSON.stringify({ sessions: { a: { context: pct } } }))
+  assert.deepEqual(L.askWho(perm, NOW, "de", usage(34.4)), { who: "Claude · Subagent Explore", since: " · arbeitet seit 4 min", context: " · Kontext 34 %", warn: false })
+  assert.equal(L.askWho(perm, NOW, "en", usage(59)).warn, false)
+  assert.deepEqual([L.askWho(perm, NOW, "en", usage(60)).context, L.askWho(perm, NOW, "en", usage(60)).warn], [" · Context 60%", true])
+  assert.equal(L.contextNote(usage(60), { id: "a" }, "de").warn, true, "dieselbe Schwelle wie die Zeile unter „Agents“")
+  assert.deepEqual([L.askWho(perm, NOW, "de", usage(0)).context, L.askWho(perm, NOW, "de", L.parseUsage("{}")).context, L.askWho(perm, NOW, "de").context],
+                   ["", "", ""], "Füllstand unbekannt: kein Zusatz")
+  assert.equal(L.askTask(perm, "de"), "Aufgabe: „Kreis bauen“")
+  assert.equal(L.askLast(perm, "de"), "zuletzt: liest Pager.qml", "der Schritt des Subagents, nicht der Hauptsitzung")
+  const question = askOf("b", "2", { agent: "codex", since: NOW - 900, req: { kind: "question", wait: 600, until: NOW + 530 },
+                                     last: [{ tool: "Read", detail: "a.txt", agent: "Explore" }] })
+  assert.equal(whoText(question, NOW, "de"), "Codex · Hauptsitzung · wartet seit 1 min")
+  assert.equal(L.askTask(question, "de"), "")
+  assert.equal(L.askLast(question, "de"), "", "nur ein Subagent hat etwas getan: keine Zeile für die Hauptsitzung")
+  assert.equal(whoText(askOf("c", "3", { req: { kind: "permission", agent: "Subagent" } }), NOW, "de"), "Claude · Subagent", "ohne Rundenbeginn keine Zeit")
+  const terminal = askOf("d", "", { updated: NOW - 20, last: [{ tool: "Bash", detail: "ls", agent: "" }, { tool: "Grep", detail: "x", agent: "Plan" }] })
+  assert.equal(whoText(terminal, NOW, "de"), "Claude · wartet seit 20 s", "im Terminal: wer dort fragt, weiß die Insel nicht")
+  assert.equal(L.askLast(terminal, "en"), "last: searches x")
+  assert.deepEqual(L.parseSessions(JSON.stringify({ a: { last: [{ tool: "Bash", detail: "ls" }] } }))[0].last.map(s => s.tool + s.agent), ["Bash"])
+  assert.deepEqual(L.parseSessions("{\"a\": {}}")[0].last, [])
+})
+
+test("Bestätigung nach der Antwort", () => {
+  const say = (kind, decision) => require("./lib/load").load("Strings.js").tl("de", L.confirmKey(kind, decision))
+  assert.deepEqual([say("permission", "allow"), say("permission", "always"), say("permission", "deny")], ["Erlaubt", "Immer erlaubt", "Abgelehnt"])
+  assert.deepEqual([say("question", "answer"), say("plan", "auto"), say("plan", "allow"), say("plan", "revise")],
+                   ["Beantwortet", "Freigegeben", "Freigegeben", "Zurückgegeben"])
+})
+
+test("Wischen: waagerecht ab der Schwelle einmal, dann Ruhe; senkrecht gehört der Frage", () => {
+  const run = (events, state) => events.reduce((acc, e) => {
+    const next = L.swipe(acc.state, e[0], e[1], e[2])
+    return { state: next, steps: acc.steps.concat(next.step ? [next.step] : []) }
+  }, { state: state || { acc: 0, at: 0, rest: 0 }, steps: [] })
+  assert.deepEqual(run([[-40, 2, 1000], [-50, 0, 1016], [-40, 5, 1032]]).steps, [1], "nach rechts gescrollt: die nächste")
+  assert.deepEqual(run([[60, 0, 1000], [70, 0, 1016]]).steps, [-1])
+  assert.deepEqual(run([[-40, 0, 1000], [-40, 0, 1016]]).steps, [], "unter der Schwelle")
+  assert.deepEqual(run([[-10, -90, 1000], [-10, -90, 1016], [-10, -90, 1032]]).steps, [], "senkrecht scrollt die Frage")
+  const long = []
+  for (let i = 0; i < 60; i++) long.push([-40, 0, 1000 + i * 16])
+  assert.deepEqual(run(long).steps, [1], "ein langer Wisch blättert einmal")
+  assert.deepEqual(run(long.concat([[-130, 0, 3000]])).steps, [1, 1], "nach der Pause wieder")
+  assert.deepEqual(run([[-80, 0, 1000], [-80, 0, 2000]]).steps, [], "alte Reste zählen nicht mit")
+  assert.deepEqual(run([[-80, 0, 1000], [90, 0, 1016], [40, 0, 1032]]).steps, [-1], "Richtungswechsel beginnt neu")
+  assert.deepEqual(run([[-120, 0, 1000]]).steps, [1], "ein Rastschritt eines Kipprads")
+})
+
+// ---- The overview under "Agents" (#403)
+
+const REPO = "/home/u/Projects/companion"
+function at(id, state, fields) {
+  return session(Object.assign({ id: id, state: state, root: REPO, cwd: REPO, name: "companion", checkout: "companion",
+                                 branch: "main", worktree: false, last: [], trail: [], steps: null }, fields))
+}
+function tree(id, state, name, fields) {
+  return at(id, state, Object.assign({ worktree: true, checkout: name, name: name, branch: name, cwd: "/wt/companion/" + name }, fields))
+}
+const shape = o => o.items.map(i => i.kind === "project" ? "# " + i.name + " (" + i.note + ")" : (i.child ? "  " : "") + i.name + (i.working ? "*" : "") + " [" + i.role + "]")
+
+test("Übersicht: nach Projekt gruppiert, Arbeitende oben, Worktrees eingerückt", () => {
+  const list = [
+    tree("fertig", "done", "karte-400-tests"), at("haupt", "working"), tree("wt", "working", "karte-402-agents"),
+    session({ id: "work", state: "done", root: "/home/u/Work", cwd: "/home/u/Work", name: "Work" }),
+    tree("web", "working", "karte-334", { root: "/home/u/Projects/website", agent: "codex" }),
+    at("fragt", "working", { requests: [request("1", NOW + 9)] }),            // wartet: steht nur in „Für dich“
+    at("alt", "done", { updated: NOW - 4000 }),                              // seit 30 min still: nicht mehr gezeigt
+  ]
+  const o = L.overview(list, NOW, {}, false, "de")
+  assert.deepEqual(shape(o), [
+    "# companion (3 Agents, 2 arbeiten)",
+    "main* [Claude · Hauptcheckout]", "  karte-402-agents* [Claude · Worktree]", "  karte-400-tests [Claude · Worktree]",
+    "karte-334* [Codex · Worktree von website]",
+    "Work [Claude]",
+  ])
+  assert.equal(o.summary, "3 arbeiten, 2 ruhen")
+  assert.deepEqual([o.working, o.resting, o.folded], [3, 2, 0])
+  assert.equal(L.overview(list, NOW, { work: NOW }, false, "en").summary, "3 working, 1 resting", "ausgeblendete zählen nicht")
+  assert.equal(L.overview([list[0]], NOW, {}, false, "de").summary, "1 ruht")
+  assert.equal(L.overview([list[1]], NOW, {}, false, "de").summary, "1 arbeitet")
+  assert.deepEqual(L.overview([], NOW, {}, false, "de"), { working: 0, resting: 0, summary: "", folded: 0, items: [] })
+})
+
+test("Übersicht: ein Arbeitender steht über dem ruhenden Hauptcheckout; ohne Worktree keine Rolle", () => {
+  const o = L.overview([at("haupt", "done"), tree("b", "working", "b-karte"), tree("a", "done", "a-karte")], NOW, {}, false, "de")
+  assert.deepEqual(shape(o), ["# companion (3 Agents, 1 arbeitet)", "  b-karte* [Claude · Worktree]", "main [Claude · Hauptcheckout]", "  a-karte [Claude · Worktree]"])
+  const two = L.overview([at("x", "done"), at("y", "done", { agent: "codex", branch: "" })], NOW, {}, false, "de")
+  assert.deepEqual(shape(two), ["# companion (2 Agents, keiner arbeitet)", "companion [Codex]", "main [Claude]"])
+  // Aufzeichnungen von vor #403 (ohne root): der Ordner ist das Projekt
+  const old = L.parseSessions(JSON.stringify({ a: { state: "done", cwd: "/x/web", updated: NOW }, b: { state: "done", cwd: "/x/web/", updated: NOW } }), NOW)
+  assert.deepEqual(shape(L.overview(old, NOW, {}, false, "de")).slice(0, 2), ["# web (2 Agents, keiner arbeitet)", "web [Claude]"])
+})
+
+test("Übersicht: Reihenfolge bleibt, solange niemand anfängt oder aufhört", () => {
+  const list = [tree("b", "done", "b"), tree("a", "done", "a"), session({ id: "z", state: "working", root: "/p/zebra", name: "zebra" }),
+                session({ id: "k", state: "done", root: "/p/Alpha", name: "Alpha", updated: NOW - 50 })]
+  const names = l => L.overview(l, NOW, {}, false, "de").items.map(i => i.name)
+  assert.deepEqual(names(list), ["zebra", "Alpha", "companion", "a", "b"])
+  assert.deepEqual(names(list.slice().reverse()), names(list), "nicht nach Ankunft oder Zeit")
+})
+
+test("Übersicht: lange Liste faltet die Ruhenden ab der 8. Zeile, Projekt für Projekt", () => {
+  const list = []
+  for (let i = 0; i < 5; i++) list.push(tree("w" + i, "working", "w" + i))
+  for (let i = 0; i < 3; i++) list.push(tree("d" + i, "done", "d" + i))
+  list.push(session({ id: "o1", state: "done", root: "/p/zzz", name: "zzz" }), session({ id: "o2", state: "working", root: "/p/zzz", name: "zzz" }))
+  const o = L.overview(list, NOW, {}, false, "de")
+  assert.equal(o.folded, 2)
+  assert.deepEqual(o.items.filter(i => i.kind === "row").map(i => i.key), ["w0", "w1", "w2", "w3", "w4", "d0", "d1", "o2"])
+  assert.equal(o.items[0].note, "8 Agents, 5 arbeiten", "die Überschrift zählt alle")
+  assert.equal(o.items[o.items.length - 2].name, "zzz", "ein Projekt mit einer gefalteten Zeile behält die Überschrift")
+  assert.equal(o.summary, "6 arbeiten, 4 ruhen")
+  const all = L.overview(list, NOW, {}, true, "de")
+  assert.deepEqual([all.folded, all.items.filter(i => i.kind === "row").length], [0, 10])
+  assert.equal(L.overview(list.slice(0, 7), NOW, {}, false, "de").folded, 0)
+  assert.notEqual(L.overviewShape(o), L.overviewShape(all))
+  assert.equal(L.overviewShape(o), L.overviewShape(L.overview(list, NOW + 1, {}, false, "de")))
+})
+
+test("Aufgabe in einer Zeile: erster Satz, der Vorspann bleibt", () => {
+  assert.equal(L.taskShort("Karte #403 (vk Projekt 8): vk show 403, vk start 403. Kevin kann in der großen Ansicht nicht folgen: …"),
+               "Karte #403 (vk Projekt 8): vk show 403, vk start 403.")
+  assert.equal(L.taskShort("Hi. Räum bitte die Tests auf! Danach den Rest."), "Hi. Räum bitte die Tests auf!")
+  assert.equal(L.taskShort("Nimm z. B. die Version 1.3.3 und bau sie in den Stand ein. Dann testen."), "Nimm z. B. die Version 1.3.3 und bau sie in den Stand ein.")
+  assert.equal(L.taskShort("Route frei"), "Route frei")
+  assert.equal(L.taskShort("Ein langer Auftrag ohne Satzende, den der Hook schon gekürzt hat…"), "Ein langer Auftrag ohne Satzende, den der Hook schon gekürzt hat…")
+  assert.equal(L.taskText(at("a", "working", { prompt: "Route frei" }), "de"), "Aufgabe: „Route frei“")
+  assert.equal(L.taskText(at("a", "working"), "de"), "")
+})
+
+test("Schritt-Zeile: nur mit eigener Liste des Agents", () => {
+  const steps = v => L.parseSessions(JSON.stringify({ a: { steps: v } }))[0]
+  assert.equal(L.stepText(steps({ total: 5, done: 2, title: "Regeln in SessionLogic.js" }), "de"), "Schritt 3 von 5: Regeln in SessionLogic.js")
+  assert.equal(L.stepText(steps({ total: 5, done: 2 }), "en"), "Step 3 of 5")
+  assert.equal(L.stepText(steps({ total: 3, done: 3, title: "" }), "de"), "alle 3 Schritte erledigt")
+  assert.equal(L.stepText(steps({ total: 3, done: 9 }), "de"), "alle 3 Schritte erledigt")
+  for (const v of [undefined, null, {}, { total: 0, done: 0 }, { total: "x" }, "kaputt"]) assert.equal(L.stepText(steps(v), "de"), "")
+})
+
+test("jetzt-Zeile und Subagents: je Subagent der laufende, sonst der letzte Schritt", () => {
+  const run = (tool, detail, agent, aid, t) => ({ id: tool + detail, tool, detail, agent, aid: aid || "", at: t, timeout: 0 })
+  const s = at("a", "working", {
+    running: [run("Bash", "git diff", "", "", NOW - 3), run("Read", "/x/SessionList.qml", "Explore", "e1", NOW - 2)],
+    last: [run("Bash", "ls", "", "", NOW - 9), run("Grep", "foo", "Explore", "e1", NOW - 8), run("Read", "/x/a.md", "Plan", "p1", NOW - 20),
+           run("Read", "/x/alt.md", "Explore", "e0", NOW - 400)] })
+  assert.equal(L.nowText(s, NOW, "de"), "jetzt: $ git diff", "das Werkzeug der Hauptsitzung, nicht das des Subagents")
+  assert.equal(L.subagentsText(s, NOW, "de"), "2 Subagents: Explore liest SessionList.qml · Plan liest a.md")
+  assert.equal(L.subagentsText(s, NOW, "en"), "2 subagents: Explore reads SessionList.qml · Plan reads a.md")
+  const idle = at("a", "working", { running: [run("Read", "/x/b.js", "Subagent", "s1", NOW)] })
+  assert.equal(L.nowText(idle, NOW, "de"), "jetzt: überlegt …")
+  assert.equal(L.subagentsText(idle, NOW, "de"), "1 Subagent: Subagent liest b.js")
+  const many = at("a", "working", { running: ["a", "b", "c", "d"].map(k => run("Bash", k, "Explore", k, NOW)) })
+  assert.equal(L.subagentsText(many, NOW, "de"), "4 Subagents: Explore $ a · Explore $ b · +2", "zwei gleicher Art sind zwei; ab dem dritten gekürzt")
+  assert.equal(L.subagentsText(at("a", "working"), NOW, "de"), "")
+  // Agents ohne agent_id und ohne Zeit (alte Aufzeichnung): je Name einer
+  assert.equal(L.subagents(at("a", "working", { last: [{ tool: "Read", detail: "x", agent: "Explore", aid: "", at: 0 }] }), NOW).length, 1)
+})
+
+test("Aufgeklappt: die letzten fünf Schritte, neuester zuerst, Subagents kenntlich", () => {
+  const trail = []
+  for (let i = 1; i <= 7; i++) trail.push({ tool: "Bash", detail: "schritt " + i, agent: i === 6 ? "Explore" : "" })
+  assert.deepEqual(L.trailLines(at("a", "done", { trail: trail }), "de"),
+                   ["$ schritt 7", "Explore $ schritt 6", "$ schritt 5", "$ schritt 4", "$ schritt 3"])
+  assert.deepEqual(L.trailLines(at("a", "done"), "de"), [])
+  assert.deepEqual(L.parseSessions(JSON.stringify({ a: { trail: [{ tool: "Read", detail: "/x/a", agent: "Plan", aid: "p" }] } }))[0].trail.map(x => x.agent + x.aid), ["Planp"])
+})
+
+test("Kopfzeilen: arbeitet seit, ruht seit, Fehler bleibt deutlich", () => {
+  assert.equal(L.worksText(at("a", "working", { since: NOW - 130 }), NOW, "de"), "arbeitet seit 2 min")
+  assert.equal(L.worksText(at("a", "working", { since: NOW - 40 }), NOW, "de"), "gerade gestartet")
+  assert.equal(L.worksText(at("a", "working"), NOW, "de"), "arbeitet")
+  const rest = (state, fields) => L.restText(at("a", state, fields), NOW, "de")
+  assert.deepEqual(rest("done", { updated: NOW - 12 * 60 - 5 }), { text: "fertig seit 12 min", error: false }, "auch nach den zehn Minuten, die „fertig“ sonst verblasst")
+  assert.equal(rest("done", { updated: NOW - 20 }).text, "gerade fertig")
+  assert.equal(rest("idle").text, "bereit")
+  assert.equal(rest("working", { updated: NOW - 1200 }).text, "seit 20 min still")
+  assert.equal(rest("needs", { updated: NOW - 300 }).text, "wartet vielleicht im Terminal")
+  assert.deepEqual(rest("done", { error: true, errorText: "Limit erreicht" }), { text: "Limit erreicht", error: true })
+  assert.deepEqual(rest("done", { error: true }), { text: "Fehler (API)", error: true })
+  assert.equal(L.restDetail(at("a", "needs", { updated: NOW - 300, tool: "Bash", detail: "rm x", prompt: "egal" }), NOW, "de"), "Bash: rm x")
+  assert.equal(L.restDetail(at("a", "done", { prompt: "Karte #400 (vk Projekt 8): vk show 400. Und mehr." }), NOW, "de"), "„Karte #400 (vk Projekt 8): vk show 400.“")
+  assert.equal(L.restDetail(at("a", "done"), NOW, "de"), "")
+  const row = L.overview([tree("x", "done", "karte-1"), at("y", "done")], NOW, {}, false, "de").items[2]
+  assert.equal(L.rowLabel(row, "fertig seit 3 min", false, "de"), "karte-1, Claude · Worktree, fertig seit 3 min, zugeklappt")
+  assert.equal(L.rowLabel(row, "done", true, "en"), "karte-1, Claude · Worktree, done, expanded")
 })

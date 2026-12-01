@@ -522,6 +522,51 @@ test("Neuigkeiten nach Tagen: heute höchstens 5, ältere Tage zugeklappt (#183)
   assert.equal(en[2].name, "Thu, Oct 29, 1 news item, collapsed")
 })
 
+test("#397 Neuigkeiten: ältere Tage hinter einer Zeile, Zähler für Ungelesenes, 7 Tage", () => {
+  const now = new Date(2026, 10, 25, 17, 0).getTime() / 1000  // Mi., 25.11.
+  const at = (d, h) => new Date(2026, 10, d, h).getTime() / 1000
+  const items = [{ time: at(25, 9), title: "heute" }, { time: at(24, 9), title: "gestern" },
+                 { time: at(25, 10), happened: at(22, 8), title: "spät" }, { time: at(20, 9), title: "20." }]
+  const lastRead = at(25, 9.5)
+  const days = L.newsDays(items, now, {}, "de", lastRead, {})
+  assert.deepEqual(days.map(d => [d.label, d.unread, d.open]),
+    [["Heute", 0, true], ["Gestern", 0, false], ["So., 22.11.", 1, true], ["Fr., 20.11.", 0, false]])
+  // Zu: ein Zähler (fett), auf: die Tage darunter, der Tag mit Ungelesenem aufgeklappt (#373).
+  assert.deepEqual(L.newsOlder(days, false, "de"),
+    { open: false, unread: 1, text: "Zeige ältere Neuigkeiten, 1 neu", name: "Zeige ältere Neuigkeiten, 1 neu, zugeklappt" })
+  assert.deepEqual(L.newsOlder(days, true, "de"),
+    { open: true, unread: 0, text: "Ältere Neuigkeiten ausblenden", name: "Ältere Neuigkeiten ausblenden, aufgeklappt" })
+  const read = L.newsDays(items, now, {}, "de", at(25, 11), {})
+  assert.equal(L.newsOlder(read, false, "de").text, "Zeige ältere Neuigkeiten")
+  assert.equal(L.newsOlder(L.newsDays(items.concat([{ time: at(25, 11), happened: at(21, 8) }]), now, {}, "de", lastRead, {}), false, "de").text,
+    "Zeige ältere Neuigkeiten, 2 neu")
+  assert.equal(L.newsOlder(days, false, "en").name, "Show older news, 1 new, collapsed")
+  assert.equal(L.newsOlder(days, true, "en").text, "Hide older news")
+  // Reihenfolge: heute, die Zeile, aufgeklappt die älteren Tage.
+  assert.deepEqual(L.newsRows(days, L.newsOlder(days, false, "de")).map(d => d.key), ["2026-11-25", "older"])
+  assert.deepEqual(L.newsRows(days, L.newsOlder(days, true, "de")).map(d => d.key),
+    ["2026-11-25", "older", "2026-11-24", "2026-11-22", "2026-11-20"])
+  assert.deepEqual(L.newsRows(days.slice(1), L.newsOlder(days.slice(1), false, "de")).map(d => d.key), ["older"], "heute nichts")
+  assert.deepEqual(L.newsRows(days.slice(0, 1), null).map(d => d.key), ["2026-11-25"])
+  // Leertext: gar nichts, nur Älteres, oder heute etwas (auch wenn es in „Für dich“ steht).
+  assert.equal(L.newsEmpty([], now), "news.empty")
+  assert.equal(L.newsEmpty(items.slice(1), now), "news.emptyToday")
+  assert.equal(L.newsEmpty([{ time: at(25, 10), happened: at(22, 8) }], now), "news.emptyToday", "nach Ereigniszeit")
+  assert.equal(L.newsEmpty(items, now), "")
+  // Nur heute oder gar nichts: keine Zeile.
+  assert.equal(L.newsOlder(L.newsDays(items.slice(0, 1), now, {}), false, "de"), null)
+  assert.equal(L.newsOlder([], false, "de"), null)
+
+  // Älter als 7 Tage (nach Ereigniszeit) zeigt die Insel nicht mehr, außer „Für dich“ kann es noch zeigen.
+  const old = { time: now - 7 * 86400 - 60, title: "alt" }, edge = { time: now - 7 * 86400 + 60, title: "knapp" }
+  const lateOld = { time: now - 3600, happened: now - 10 * 86400, level: "error", title: "spät, alt" }
+  const kept = L.newsKept([old, edge, lateOld], now)
+  assert.deepEqual(kept.map(i => i.title), ["knapp", "spät, alt"])
+  assert.deepEqual(L.forYou([], [], kept, 0, {}, L.forYouSince(now)).news, [lateOld], "in „Für dich“ bleibt es stehen")
+  assert.deepEqual(L.newsKept([{ time: now - 2 * 86400, happened: now - 10 * 86400 }], now), [], "nach „Für dich“ weg")
+  assert.equal(L.newsKeepDays, 7)
+})
+
 test("#182 Leisten-Widget: Klick öffnet und schließt wie ein Omarchy-Pop-up, rechts wie die Insel", () => {
   assert.equal(L.widgetClickAction(false, "pill", null), "open")
   assert.equal(L.widgetClickAction(false, "peek", null), "open")

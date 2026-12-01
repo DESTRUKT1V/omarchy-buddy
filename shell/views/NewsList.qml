@@ -21,6 +21,11 @@ Column {
     return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12).getTime() / 1000
   }
 
+  // By day (#183), the older days behind their row (#397); "Für dich" stays one list.
+  readonly property var days: forYou ? [{ key: "", label: "", count: 0, open: true, name: "", today: true, items: items, more: "", moreName: "" }]
+    : IslandLogic.newsDays(items, today, app.news.unfolded, Theme.lang, app.prefs.lastRead, app.prefs.readIds)
+  readonly property var older: forYou ? null : IslandLogic.newsOlder(days, app.news.unfolded.older === true, Theme.lang)
+
   // open: what the row shows now (a day with an unread item is open by itself).
   function unfold(key, open) {
     var next = Object.assign({}, app.news.unfolded)
@@ -29,12 +34,15 @@ Column {
     app.touch()
   }
 
-  // A day's row ("Gestern  3") or today's "3 weitere heute": folds and unfolds.
+  // A day's row ("Gestern  3"), today's "3 weitere heute" or "Zeige ältere
+  // Neuigkeiten" (strong with unread ones): folds and unfolds.
   component FoldRow: Rectangle {
     id: row
+    readonly property string probeOwner: "news"  // folding only shows (ProbeLogic.allows)
     property string text: ""
     property string count: ""
     property bool open: false
+    property bool strong: false
     property alias name: rowMouse.name
     property alias key: rowMouse.key
     signal activated()
@@ -65,8 +73,9 @@ Column {
       anchors.verticalCenter: parent.verticalCenter
       text: row.text
       elide: Text.ElideRight
-      color: row.count ? Theme.fg : Theme.muted
+      color: row.count || row.strong ? Theme.fg : Theme.muted
       font.pixelSize: row.count ? Theme.fBody : Theme.fCaption
+      font.weight: row.strong ? Font.DemiBold : Font.Normal
       Accessible.ignored: true
     }
     Label {
@@ -88,8 +97,9 @@ Column {
     onLinkClicked: view.app.news.checkNow()
   }
   Label {
-    visible: view.app.news.items.length === 0 && !view.forYou
-    text: Theme.t("news.empty")
+    readonly property string key: view.forYou ? "" : IslandLogic.newsEmpty(view.app.news.items, view.today)
+    visible: key !== ""
+    text: key && Theme.t(key)
     color: Theme.muted
   }
   Item {
@@ -104,10 +114,8 @@ Column {
       x: Theme.s(4); y: Theme.s(4)
       width: parent.width - Theme.s(8)
 
-      // By day (#183); "Für dich" stays one list.
       Repeater {
-        model: view.forYou ? [{ key: "", label: "", count: 0, open: true, name: "", today: true, items: view.items, more: "", moreName: "" }]
-          : IslandLogic.newsDays(view.items, view.today, view.app.news.unfolded, Theme.lang, view.app.prefs.lastRead, view.app.prefs.readIds)
+        model: IslandLogic.newsRows(view.days, view.older)
 
         Column {
           id: day
@@ -115,7 +123,16 @@ Column {
           width: newsList.width
 
           FoldRow {
-            visible: !day.modelData.today
+            visible: !!day.modelData.older
+            text: visible ? day.modelData.older.text : ""
+            open: visible && day.modelData.older.open
+            strong: visible && day.modelData.older.unread > 0
+            name: visible ? day.modelData.older.name : ""
+            key: "news|older"
+            onActivated: view.unfold("older", open)
+          }
+          FoldRow {
+            visible: !day.modelData.today && !day.modelData.older
             text: day.modelData.label
             count: String(day.modelData.count)
             open: day.modelData.open

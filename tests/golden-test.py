@@ -31,6 +31,9 @@ NAME = first_name()
 
 def normalize(text):
     text = text.replace(TMP, "$SB").replace(REPO, "$REPO")
+    # A session in this checkout: its place (#403) differs between the main checkout and a worktree.
+    text = re.sub(r'"root": "[^"]*", "worktree": (?:true|false), "checkout": "[^"]*", "branch": "[^"]*", ("cwd": "\$REPO")',
+                  r'"root": "$ORT", \1', text)
     text = re.sub(r'("(?:updated|since|at|until|time|resets)": )-?[0-9.e+]+', r"\1T", text)
     text = re.sub(r'("pid": )\d+', r"\1P", text)
     text = re.sub(r"\b\d+-\d{15,}\b", "R", text)  # request ids

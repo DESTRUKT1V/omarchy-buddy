@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import "ProbeLogic.js" as ProbeLogic
 import "NoteLogic.js" as NoteLogic
+import "SessionLogic.js" as SessionLogic
 import "theme"
 
 // The test IPC "omarchy-buddy.test" for tests/live and tests/gallery.
@@ -12,7 +13,9 @@ import "theme"
 // (peek, emote); the user's own notifications, sessions and settings stay
 // untouched. layout() measures what can be clicked; testClick/testType act
 // like the user, but only on the one test session, record or part the test
-// names, checked in the same call, in every view (ProbeLogic.allows). The
+// names, checked in the same call, in every view (ProbeLogic.allows); paging
+// the requests (arrows, chips by their label, testSwipe) is "view", and state() says
+// where the card is (stack). The
 // player window's buttons only for tests/fake-player.
 //
 // A test run (testBegin … testEnd) stops for good as soon as something real
@@ -155,13 +158,24 @@ Scope {
     return out
   }
 
+  // The overview under "Agents" (#403) as the open view shows it: the summary, a
+  // heading per project, a row per session (its step line, whether it is unfolded).
+  function agents() {
+    var a = app.sessions, o = SessionLogic.overview(a.sessions, app.now, a.hidden, a.unfolded, Theme.lang)
+    return { summary: o.summary, folded: o.folded, rows: o.items.map(function(it) {
+      return it.kind === "project" ? { project: it.name, note: it.note }
+        : { id: it.key, name: it.name, role: it.role, working: it.working, child: it.child,
+            step: SessionLogic.stepText(it.session, Theme.lang), open: a.openRows[it.key] === true }
+    }) }
+  }
+
   function rectOf(item) {
     var r = item.mapToItem(island, 0, 0, item.width, item.height)
     return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }
   }
 
   // What a clickable shows: a button's label, a link's name (its text, or
-  // what an icon link means: "Nächste Anfrage"), a text or an option.
+  // what an icon link means: "Nächste Rückfrage"), a text or an option.
   function nameOf(area) {
     var v = area.parent
     return String(v.label !== undefined ? v.label : v.name !== undefined ? v.name : v.text !== undefined ? v.text
@@ -272,13 +286,34 @@ Scope {
         settings: a.settings.values, settingsBroken: a.settings.broken, settingsInvalid: a.settings.invalid, away: a.away, fullscreen: a.fullscreen, paused: a.paused,
         toast: a.toasts.toast, queue: a.toasts.queue, heldBack: a.toasts.heldBack,
         notes: a.notifications.notes, ask: a.sessions.currentAsk, asks: a.sessions.asks,
+        stack: a.sessions.stack, askHeader: a.sessions.askHeader,
+        askBusy: !!probe.first(probe.island, function(i) { return i.askBusy === true }),
+        initial: (probe.first(probe.island, function(i) { return i.inks !== undefined }) || { text: "" }).text,  // components/Initial.qml
+        forYou: a.forYou,
         sessions: a.sessions.sessions, news: a.news.items,
+        agents: probe.agents(),
         player: a.player.current ? { id: String(a.player.current.dbusName), identity: String(a.player.current.identity),
                                      title: String(a.player.current.trackTitle), playing: a.player.current.isPlaying,
                                      shown: probe.playerWindow.visible,
                                      trackid: String((a.player.current.metadata || {})["mpris:trackid"]) } : null,
         spotify: { connected: a.spotify.connected, uri: a.spotify.uri, like: a.spotify.like, seen: a.spotify.seen }
       }, function(key) { return a.notifications.live(key) }))
+    }
+
+    // Does the island show this text right now (inside any visible label)? Only reads.
+    function shows(text: string): bool {
+      return !!probe.first(probe.island, function(i) { return typeof i.text === "string" && i.text.indexOf(text) !== -1 })
+    }
+
+    // A sideways swipe on the request card (#398), "next" or "back", as
+    // AskCard's WheelHandler hands it on. It only pages, like the arrows ("view").
+    function testSwipe(way: string): string {
+      var why = probe.blocked()
+      if (why) return why
+      var card = probe.first(probe.island, function(i) { return typeof i.swiped === "function" })
+      if (!card) return "none"
+      probe.act(function() { probe.drive(); card.swiped(way === "back" ? 150 : -150, 0) })
+      return "ok"
     }
 
     // What has the keyboard focus inside the island (a clickable's name), "" if nothing there.

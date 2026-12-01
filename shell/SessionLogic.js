@@ -72,7 +72,10 @@ function parseSessions(raw, now) {
                 name: cwd.replace(/\/+$/, "").split("/").pop() || cwd || agentName(agent),
                 tool: String(s.tool || ""), detail: String(s.detail || ""),
                 prompt: String(s.prompt || ""), error: s.error === true, errorText: String(s.error_text || ""),
-                running: parseRunning(s.running), orca: s.orca === true,
+                running: parseRunning(s.running), last: parseRunning(s.last), orca: s.orca === true,
+                // (#403; records from before it have no root: the folder is the project)
+                root: String(s.root || cwd).replace(/\/+$/, ""), worktree: s.worktree === true, checkout: String(s.checkout || ""),
+                branch: String(s.branch || ""), trail: parseRunning(s.trail), steps: parseSteps(s.steps),
                 orca_terminal: String(s.orca_terminal || ""), orca_pane: String(s.orca_pane || ""),
                 requests: parseRequests(s.requests), window: String(s.window || ""),
                 pid: Number(s.pid || 0), origin: String(s.origin || ""),
@@ -135,8 +138,16 @@ function parseRunning(list) {
   return list.map(function(r) {
     r = r || {}
     return { id: String(r.id || ""), tool: String(r.tool || ""), detail: String(r.detail || ""),
-             agent: String(r.agent || ""), at: Number(r.at || 0), timeout: Number(r.timeout) || 0 }
+             agent: String(r.agent || ""), aid: String(r.aid || ""), at: Number(r.at || 0), timeout: Number(r.timeout) || 0 }
   })
+}
+
+// The agent's own list of steps as the hook keeps it: how many, how many
+// done, the title of the one in progress. null without one.
+function parseSteps(v) {
+  var total = v ? Math.floor(Number(v.total)) : 0, done = v ? Math.floor(Number(v.done)) : 0
+  if (!(total > 0)) return null
+  return { total: total, done: Math.max(0, Math.min(total, done || 0)), title: String(v.title || "") }
 }
 
 // Requests whose hook still waits; the deadline covers a hook that died
@@ -170,14 +181,6 @@ function stateOf(s, now) {
   return s.state
 }
 
-// The card's second line, a sentence with the agent (#193, no "Codex · arbeitet").
-function stateText(s, now, lang) {
-  var st = stateOf(s, now), name = agentName(s.agent)
-  if (st === "stale") return Strings.tl(lang, "state.stale", name, Math.round((now - s.updated) / 60))
-  if (s.error && st === "done") return Strings.tl(lang, "state.error", name, s.errorText || Strings.tl(lang, "state.apiError"))
-  return Strings.hasIn(lang, "state." + st) ? Strings.tl(lang, "state." + st, name) : name + ": " + st
-}
-
 // Sessions without a hook event for 30 minutes leave the list, and so do
 // those the user hid (`hidden`: id → the session's `updated` when they hid it).
 // An open request keeps them; the next hook event brings them back.
@@ -186,17 +189,186 @@ function shown(s, now, hidden) {
   return now - s.updated <= 1800 && !(hidden && hidden[s.id] === s.updated)
 }
 
-// A long list folds: from the 8th shown session on, the finished and quiet
-// ones (done, idle, stale) wait behind "+N more". → { id: true }
+// The overview under "Agents" (#403): the sessions that do not wait for the
+// user, by project. A project is one repository (its main checkout and the
+// worktrees of it, the hook's "root"), else the folder. Projects with a
+// working session come first, then by name; inside one the working sessions
+// first, the main checkout before the worktrees, then by name. So nothing
+// moves while nobody starts or stops.
+// A project with two or more sessions gets a heading and its worktrees are
+// indented; a single session needs no heading, its row says the project.
+// A long list folds: from the 8th row on, the resting ones wait behind
+// "+N weitere" (all: every one is shown).
+// → { working, resting, summary, folded, items: [{ kind: "project", key, name, note }
+//     | { kind: "row", key, session, working, child, name, role }] }
 var foldFrom = 7
-function folded(sessions, now, hidden) {
-  var ids = {}, pos = 0
-  for (var i = 0; i < sessions.length; i++) {
-    if (!shown(sessions[i], now, hidden)) continue
-    var st = stateOf(sessions[i], now)
-    if (pos++ >= foldFrom && (st === "done" || st === "idle" || st === "stale" || st === "interrupted")) ids[sessions[i].id] = true
+function overview(sessions, now, hidden, all, lang) {
+  var groups = {}, keys = [], i, j
+  for (i = 0; i < sessions.length; i++) {
+    var s = sessions[i], st = stateOf(s, now)
+    if (st === "needs" || !shown(s, now, hidden)) continue
+    var key = s.root || s.cwd || s.id
+    if (!groups[key]) { groups[key] = { key: key, name: baseName(key) || s.name, rows: [], working: 0 }; keys.push(key) }
+    groups[key].rows.push({ session: s, working: st === "working" })
+    if (st === "working") groups[key].working++
   }
-  return ids
+  function byName(a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : a < b ? -1 : a > b ? 1 : 0 }
+  var list = keys.map(function(k) { return groups[k] }).sort(function(a, b) {
+    return ((b.working > 0) - (a.working > 0)) || byName(a.name, b.name) || byName(a.key, b.key)
+  })
+  var items = [], pos = 0, folded = 0, working = 0, resting = 0
+  for (i = 0; i < list.length; i++) {
+    var g = list[i], grouped = g.rows.length > 1, head = null
+    var trees = g.rows.some(function(r) { return r.session.worktree })
+    g.rows.sort(function(a, b) {
+      return (b.working - a.working) || (a.session.worktree - b.session.worktree)
+        || byName(rowName(a.session, grouped), rowName(b.session, grouped)) || byName(a.session.id, b.session.id)
+    })
+    for (j = 0; j < g.rows.length; j++) {
+      var r = g.rows[j]
+      if (r.working) working++; else resting++
+      if (pos++ >= foldFrom && !r.working && !all) { folded++; continue }
+      if (grouped && !head) {
+        head = { kind: "project", key: "project|" + g.key, name: g.name,
+                 note: Strings.tl(lang, "project.note", g.rows.length, g.working ? countText("agents.working", g.working, lang) : Strings.tl(lang, "project.none")) }
+        items.push(head)
+      }
+      items.push({ kind: "row", key: r.session.id, session: r.session, working: r.working, child: grouped && r.session.worktree,
+                   name: rowName(r.session, grouped), role: rowRole(r.session, grouped, trees, g.name, lang) })
+    }
+  }
+  var parts = []
+  if (working) parts.push(countText("agents.working", working, lang))
+  if (resting) parts.push(countText("agents.resting", resting, lang))
+  return { working: working, resting: resting, summary: parts.join(", "), folded: folded, items: items }
+}
+
+function baseName(path) { return String(path || "").replace(/\/+$/, "").split("/").pop() }
+function countText(key, n, lang) { return n === 1 ? Strings.tl(lang, key + ".one") : Strings.tl(lang, key + ".many", n) }
+
+// A row's name: the worktree's folder; the main checkout's branch under its
+// project's heading ("main"), without a heading the project itself.
+function rowName(s, grouped) {
+  if (s.worktree) return s.checkout || s.name
+  return (grouped && s.branch) || baseName(s.root) || s.name
+}
+
+// Small beside the name: the agent, and where it works when the project has
+// worktrees ("Claude · Worktree"; alone: "Worktree von companion").
+function rowRole(s, grouped, trees, project, lang) {
+  var agent = agentName(s.agent)
+  if (s.worktree) return agent + " · " + (grouped ? Strings.tl(lang, "role.worktree") : Strings.tl(lang, "role.worktreeOf", project))
+  return grouped && trees ? agent + " · " + Strings.tl(lang, "role.main") : agent
+}
+
+// Which rows the list shows, as one text: it is only rebuilt when this changes.
+function overviewShape(o) {
+  return o.items.map(function(it) { return it.kind + "|" + it.key + "|" + (it.working ? 1 : 0) + "|" + (it.note || it.name + "|" + it.role) }).join("\n")
+}
+
+// A long task in one line: its first sentence (at least 25 characters, so a
+// lead like "Karte #403 (…):" keeps what follows it; "z. B." ends none).
+function taskShort(prompt) {
+  var text = String(prompt || "").trim(), ends = /[^\s.!?]{3,}[.!?](?=\s)/g, m
+  while ((m = ends.exec(text)))
+    if (m.index + m[0].length >= 25) return text.slice(0, m.index + m[0].length)
+  return text
+}
+
+// A working row's lines; "" for one that has nothing to say.
+function taskText(s, lang) {
+  return s.prompt ? Strings.tl(lang, "ask.task", Strings.tl(lang, "quote", taskShort(s.prompt))) : ""
+}
+
+// "Schritt 3 von 5: Titel", from the agent's own list of steps.
+function stepText(s, lang) {
+  var p = s.steps
+  if (!p) return ""
+  if (p.done >= p.total) return Strings.tl(lang, "row.steps.done", p.total)
+  var text = Strings.tl(lang, "row.step", p.done + 1, p.total)
+  return p.title ? text + ": " + p.title : text
+}
+
+// "jetzt: …": the main session's newest tool, or that it thinks.
+function nowText(s, now, lang) {
+  var newest = null
+  for (var i = 0; i < s.running.length; i++)
+    if (!s.running[i].agent && (!newest || s.running[i].at >= newest.at)) newest = s.running[i]
+  return Strings.tl(lang, "row.now", newest ? toolText(newest, lang) : Strings.tl(lang, "work.thinking"))
+}
+
+// The session's subagents: one per id with the step it runs, else the one
+// it finished last; the running ones first. One that was quiet for subQuiet
+// seconds is taken as gone (agents that do not say when a subagent ends).
+var subQuiet = 180
+function subagents(s, now) {
+  var by = {}, order = []
+  function put(x, running) {
+    if (!x.agent) return
+    var key = x.aid || x.agent
+    if (!by[key]) order.push(key)
+    by[key] = { name: x.agent, step: x, running: running }
+  }
+  var i
+  for (i = 0; i < (s.last || []).length; i++) if (!(s.last[i].at > 0) || now - s.last[i].at <= subQuiet) put(s.last[i], false)
+  for (i = 0; i < s.running.length; i++) put(s.running[i], true)
+  var list = order.map(function(k) { return by[k] })
+  return list.filter(function(x) { return x.running }).concat(list.filter(function(x) { return !x.running }))
+}
+
+// "2 Subagents: Explore liest X · Plan sucht Y"; from the third on "+N".
+function subagentsText(s, now, lang) {
+  var list = subagents(s, now)
+  if (!list.length) return ""
+  var parts = list.slice(0, 2).map(function(x) { return stepLine(x.step, lang) })
+  if (list.length > 2) parts.push(Strings.tl(lang, "ask.more", list.length - 2))
+  return list.length === 1 ? Strings.tl(lang, "subs.one", parts[0]) : Strings.tl(lang, "subs.many", list.length, parts.join(" · "))
+}
+
+// One step with who did it: "liest a.js", a subagent's "Explore liest a.js".
+function stepLine(step, lang) {
+  var text = toolText({ tool: step.tool, detail: step.detail, agent: "" }, lang)
+  return step.agent && step.agent !== "Subagent" ? step.agent + " " + text : step.agent ? Strings.tl(lang, "ask.sub") + " " + text : text
+}
+
+// The row unfolded: the session's last steps (the hook's ring), newest first.
+var trailShown = 5
+function trailLines(s, lang) {
+  return (s.trail || []).slice(-trailShown).reverse().map(function(x) { return stepLine(x, lang) })
+}
+
+// Right in a working row's head: since when.
+function worksText(s, now, lang) {
+  if (!(s.since > 0)) return Strings.tl(lang, "rest.working")
+  var min = Math.floor(Math.max(0, now - s.since) / 60)
+  return min < 1 ? Strings.tl(lang, "row.works.new") : Strings.tl(lang, "ask.works.min", min)
+}
+
+// A resting row's state ("fertig seit 12 min"); error: it ended with one.
+function restText(s, now, lang) {
+  var st = stateOf(s, now), min = Math.floor(Math.max(0, now - s.updated) / 60)
+  if (s.error && (st === "done" || st === "idle")) return { text: s.errorText || Strings.tl(lang, "state.apiError"), error: true }
+  var text = st === "done" || (st === "idle" && s.state === "done") ? (min < 1 ? Strings.tl(lang, "rest.done.new") : Strings.tl(lang, "rest.done", min))
+    : st === "stale" ? Strings.tl(lang, "rest.stale", min)
+    : Strings.hasIn(lang, "rest." + st) ? Strings.tl(lang, "rest." + st) : st
+  return { text: text, error: false }
+}
+
+// A resting row's one line of detail: what it may be asking in its terminal, else its task.
+function restDetail(s, now, lang) {
+  if (stateOf(s, now) === "asked") return (s.tool ? s.tool + ": " : "") + s.detail
+  return s.prompt ? Strings.tl(lang, "quote", taskShort(s.prompt)) : ""
+}
+
+// The context window beside it, wherever the island knows it; warn from contextFrom on (as the request card, #399).
+function contextNote(usage, s, lang) {
+  var u = usage && usage.sessions[s.id], full = u ? u.context : 0
+  return { text: full > 0 ? Strings.tl(lang, "usage.context", Math.round(full)) : "", warn: full >= contextFrom }
+}
+
+// What a screen reader says for a row: a button that unfolds the last steps.
+function rowLabel(row, state, open, lang) {
+  return [row.name, row.role, state, Strings.tl(lang, open ? "a11y.unfolded" : "a11y.folded")].join(", ")
 }
 
 // The open view's "Für dich" block (#175) holds the sessions waiting for the
@@ -315,14 +487,170 @@ function pagedKey(list, key, step) {
   return list[(askPos(list, key) + step + list.length) % list.length].key
 }
 
-// The line under a session in the open view: what it asks in the
-// terminal, otherwise the user's last prompt. Open requests show their own
-// blocks instead.
-function rowDetail(s, now, lang) {
-  var st = stateOf(s, now)
-  if (st === "needs" && liveRequests(s, now).length) return ""
-  if (st === "needs" || st === "asked") return (s.tool ? s.tool + ": " : "") + s.detail
-  return s.prompt !== "" ? Strings.tl(lang, "quote", s.prompt) : ""
+// The stack of requests (#398): everything that waits and everything done
+// since the stack was last empty, as [{ key, session, agent, label, done }].
+// The header counts progress in it: "Rückfrage 2 von 3" is one done, three
+// in all; a new request makes the total grow, and once nothing waits the
+// stack starts anew. Whatever leaves the queue counts as done, however it
+// left (answered here or in the terminal, run out, its session ended): it
+// no longer waits for the user, and so the count never runs backwards. One
+// exception: a request that ran out goes on in its session's terminal, and
+// that is the same question, not a done one plus a new one.
+function stackNext(stack, list) {
+  if (!list.length) return []
+  var open = {}, waits = {}, i
+  for (i = 0; i < stack.length; i++) if (!stack[i].done) waits[stack[i].key] = true
+  for (i = 0; i < list.length; i++) open[list[i].key] = true
+  var moved = {}  // sessions that ask in their terminal only now
+  for (i = 0; i < list.length; i++) if (!list[i].request && !waits[list[i].key]) moved[list[i].key] = true
+  var next = [], slots = []
+  for (i = 0; i < stack.length; i++) {
+    var it = stack[i], goesOn = !it.done && it.key !== it.session && moved[it.session]
+    if (goesOn) delete moved[it.session]
+    if (!it.done && (open[it.key] || goesOn)) { slots.push(next.length); next.push(null) }
+    else next.push(it.done ? it : { key: it.key, session: it.session, agent: it.agent, label: it.label, done: true })
+  }
+  // The open ones keep the queue's order (oldest first), the done ones their place.
+  for (i = 0; i < list.length; i++) {
+    var item = { key: list[i].key, session: list[i].session.id, agent: list[i].session.agent, label: chipLabel(list[i]), done: false }
+    if (i < slots.length) next[slots[i]] = item
+    else next.push(item)
+  }
+  return next
+}
+
+// "Rückfrage 2 von 3"; "" while the stack only ever held one. The number is
+// the shown request's place in the stack, the done ones counted (#399): it
+// says what the highlighted chip says. Answered in turn that is 1, 2, 3;
+// paged to the third without an answer it is "3 von 3".
+function stackHeader(stack, key, lang) {
+  if (stack.length < 2) return ""
+  var shown = -1, first = -1  // the shown one is gone for a moment: the first that still waits
+  for (var i = 0; i < stack.length; i++) {
+    if (stack[i].done) continue
+    if (first < 0) first = i
+    if (stack[i].key === key) shown = i
+  }
+  return Strings.tl(lang, "ask.count", (shown < 0 ? first : shown) + 1, stack.length)
+}
+
+// A request's chip: project and worktree where the folders say so (Orca:
+// …/workspaces/PROJECT/WORKTREE), else the session's name; a subagent's
+// request names the subagent, so two chips of one session differ.
+function chipLabel(ask) {
+  var s = ask.session, parts = String(s.cwd || "").replace(/\/+$/, "").split("/")
+  var n = parts.length
+  if (ask.request && ask.request.agent) return s.name + " · " + ask.request.agent
+  return n > 3 && parts[n - 3] === "workspaces" ? parts[n - 2] + " · " + parts[n - 1] : s.name
+}
+
+// The chips under the header: all of them up to `max`, else one fewer
+// around the shown one (the "+3" needs room too), with how many hide on each side and the
+// nearest one there that still waits ("" if none: the "+3" does nothing).
+function chips(stack, key, max) {
+  var cur = 0, i, n = stack.length <= max ? stack.length : max - 1
+  for (i = 0; i < stack.length; i++) if (stack[i].key === key && !stack[i].done) cur = i
+  var from = Math.max(0, Math.min(stack.length - n, cur - Math.floor((n - 1) / 2)))
+  var to = from + n, beforeKey = "", afterKey = ""
+  for (i = from - 1; i >= 0 && !beforeKey; i--) if (!stack[i].done) beforeKey = stack[i].key
+  for (i = to; i < stack.length && !afterKey; i++) if (!stack[i].done) afterKey = stack[i].key
+  return { before: from, beforeKey: beforeKey, after: stack.length - to, afterKey: afterKey,
+           chips: stack.slice(from, to).map(function(it) {
+             return { key: it.key, agent: it.agent, label: it.label, done: it.done, current: !it.done && it.key === key }
+           }) }
+}
+
+// The chips' widths in one line of `room`: each at most what its text needs;
+// when that is too much, the short ones keep theirs and the long ones share
+// what is left (their labels are cut in the middle).
+function chipWidths(needs, room) {
+  var order = needs.map(function(w, i) { return i }).sort(function(a, b) { return needs[a] - needs[b] })
+  var out = [], left = Math.max(0, room)
+  for (var k = 0; k < order.length; k++) {
+    out[order[k]] = Math.min(needs[order[k]], left / (order.length - k))
+    left -= out[order[k]]
+  }
+  return out
+}
+
+// What a screen reader says for a chip: whose request, and its state.
+function chipName(chip, lang) {
+  var name = agentName(chip.agent) + ", " + chip.label
+  return chip.done ? Strings.tl(lang, "a11y.chipDone", name) : chip.current ? Strings.tl(lang, "a11y.chipCurrent", name) : Strings.tl(lang, "a11y.chip", name)
+}
+
+// Which way the card slides to another request: +1 the next one comes from
+// the right, -1 the previous one from the left. A click on a chip goes the
+// way the chips lie; a request that is gone (answered) always leaves forward.
+function slideDir(stack, fromKey, toKey) {
+  var from = -1, to = -1
+  for (var i = 0; i < stack.length; i++) {
+    if (stack[i].done) continue
+    if (stack[i].key === fromKey) from = i
+    if (stack[i].key === toKey) to = i
+  }
+  return from !== -1 && to !== -1 && to < from ? -1 : 1
+}
+
+// The card's three context lines (#398); "" for one that has nothing to say.
+// Who asks: the agent, its main session or a subagent, and since when it
+// works on the task (a permission: it goes on right after) or waits (a
+// question, a plan, a prompt in the terminal). Terminal prompts do not say
+// who in the session asks.
+// In three pieces (#399), so a line too long cuts the name and not what
+// follows: who, since when, and how full the session's context is (always,
+// where the island knows it; `warn` from where the row under "Agents" starts
+// to show it).
+function askWho(ask, now, lang, usage) {
+  var s = ask.session, r = ask.request, who = [agentName(s.agent)], since = ""
+  if (r) who.push(!r.agent ? Strings.tl(lang, "ask.main") : r.agent === "Subagent" ? Strings.tl(lang, "ask.sub") : Strings.tl(lang, "ask.subNamed", r.agent))
+  var works = !!r && r.kind === "permission"
+  var from = works ? s.since : r ? r.until - r.wait : s.updated
+  if (from > 0) {
+    var d = Math.max(0, Math.floor(now - from)), key = works ? "ask.works" : "ask.waits"
+    since = " · " + (d < 60 ? Strings.tl(lang, key, d) : Strings.tl(lang, key + ".min", Math.floor(d / 60)))
+  }
+  var u = usage && usage.sessions[s.id], full = u ? u.context : 0
+  return { who: who.join(" · "), since: since, warn: full >= contextFrom,
+           context: full > 0 ? " · " + Strings.tl(lang, "usage.context", Math.round(full)) : "" }
+}
+
+// The task: what the user last typed in this session.
+function askTask(ask, lang) {
+  var prompt = ask.session.prompt || ""
+  return prompt ? Strings.tl(lang, "ask.task", Strings.tl(lang, "quote", prompt)) : ""
+}
+
+// The last step before the request: the tool that agent finished last (the
+// hook's "last", one entry per agent of the session); for a prompt in the
+// terminal the session's newest.
+function askLast(ask, lang) {
+  var list = ask.session.last || [], r = ask.request, step = null
+  for (var i = 0; i < list.length; i++) if (!r || list[i].agent === r.agent) step = list[i]
+  return step ? Strings.tl(lang, "ask.last", toolText({ tool: step.tool, detail: step.detail, agent: "" }, lang)) : ""
+}
+
+// The word on the card right after an answer ("Erlaubt"), as a text key.
+function confirmKey(kind, decision) {
+  if (kind === "question") return "done.answer"
+  if (kind === "plan") return decision === "revise" ? "done.revise" : "done.approve"
+  return decision === "always" ? "done.always" : decision === "deny" ? "done.deny" : "done.allow"
+}
+
+// A sideways swipe on the touchpad pages (#398). Wheel events come in many
+// small steps: they add up while they point sideways and the same way, and
+// past swipeAt the card pages once; then it rests until the fingers have
+// paused for swipeRest ms, so one long swipe is one page. Up and down
+// belongs to the question's own scrolling. state: { acc, at, rest } (ms);
+// dx < 0 scrolls to the right: the next request.
+var swipeAt = 120, swipeRest = 400
+function swipe(state, dx, dy, t) {
+  if (Math.abs(dx) <= Math.abs(dy)) return { acc: 0, at: t, rest: state.rest, step: 0 }
+  if (t < state.rest) return { acc: 0, at: t, rest: t + swipeRest, step: 0 }
+  var turned = state.acc !== 0 && (state.acc < 0) !== (dx < 0)
+  var acc = t - state.at > swipeRest || turned ? dx : state.acc + dx
+  if (Math.abs(acc) < swipeAt) return { acc: acc, at: t, rest: state.rest, step: 0 }
+  return { acc: 0, at: t, rest: t + swipeRest, step: acc < 0 ? 1 : -1 }
 }
 
 // The short text of an ask: the request's command (the question, the
@@ -525,6 +853,9 @@ function workingAgent(sessions, now) {
   return working.length === 1 ? working[0].agent : "claude"
 }
 
+// From here on a session's context window is worth a look.
+var contextFrom = 60
+
 // usage.json from omarchy-buddy-statusline: each session's context window.
 // (The limits stay out of the island, Omarchy's Agents panel shows them.)
 function parseUsage(raw) {
@@ -541,12 +872,6 @@ function parseUsage(raw) {
 function countdownText(remaining, lang) {
   var s = Math.ceil(remaining)
   return s < 60 ? Strings.tl(lang, "countdown", s) : Strings.tl(lang, "countdown.min", Math.round(s / 60))
-}
-
-// A session's context window, once it is worth a look.
-function contextText(usage, s, lang) {
-  var u = usage.sessions[s.id]
-  return u && u.context >= 60 ? Strings.tl(lang, "usage.context", Math.round(u.context)) : ""
 }
 
 // A plan for the island's small text: headings become bold lines of their

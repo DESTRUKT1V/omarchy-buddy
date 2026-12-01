@@ -127,6 +127,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-neu/.config/omarchy-buddy/con
         ]
       }
     ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-neu/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-neu/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
     "SessionEnd": [
       {
         "hooks": [
@@ -339,6 +350,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-neu/.config/omarchy-buddy/con
       }
     ],
     "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-neu/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-neu/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
       {
         "hooks": [
           {
@@ -777,6 +799,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-frage/.config/omarchy-buddy/c
         ]
       }
     ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-frage/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-frage/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
     "SessionEnd": [
       {
         "hooks": [
@@ -1105,6 +1138,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-frage/.config/omarchy-buddy/c
       }
     ],
     "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-frage/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-frage/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
       {
         "hooks": [
           {
@@ -1503,6 +1547,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-ohne-shell-json/.config/omarc
       }
     ],
     "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-ohne-shell-json/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-ohne-shell-json/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
       {
         "hooks": [
           {
@@ -1930,6 +1985,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-zwei-indikatoren/.config/omar
         ]
       }
     ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-zwei-indikatoren/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-zwei-indikatoren/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
     "SessionEnd": [
       {
         "hooks": [
@@ -2139,6 +2205,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-zwei-indikatoren/.config/omar
       }
     ],
     "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-zwei-indikatoren/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-zwei-indikatoren/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
       {
         "hooks": [
           {
@@ -2580,6 +2657,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-shell-version-2/.config/omarc
       }
     ],
     "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-shell-version-2/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-shell-version-2/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
       {
         "hooks": [
           {
@@ -3268,6 +3356,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex/.config/omarchy-buddy/c
         ]
       }
     ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
     "SessionEnd": [
       {
         "hooks": [
@@ -3662,6 +3761,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex/.config/omarchy-buddy/c
         ]
       }
     ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
     "SessionEnd": [
       {
         "hooks": [
@@ -4046,6 +4156,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex/.config/omarchy-buddy/c
       }
     ],
     "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
       {
         "hooks": [
           {
@@ -4773,6 +4894,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex-neu/.config/omarchy-bud
         ]
       }
     ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex-neu/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-neu/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
     "SessionEnd": [
       {
         "hooks": [
@@ -5221,6 +5353,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex-hooks-ungewohnt/.config
         ]
       }
     ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex-hooks-ungewohnt/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-hooks-ungewohnt/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
     "SessionEnd": [
       {
         "hooks": [
@@ -5427,6 +5570,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex-toml-kaputt/.config/oma
       }
     ],
     "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex-toml-kaputt/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-toml-kaputt/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
       {
         "hooks": [
           {
@@ -5651,6 +5805,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex-toml-inline/.config/oma
         ]
       }
     ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex-toml-inline/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-toml-inline/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
     "SessionEnd": [
       {
         "hooks": [
@@ -5856,6 +6021,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex-trust-inline/.config/om
       }
     ],
     "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex-trust-inline/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-trust-inline/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
       {
         "hooks": [
           {
@@ -6371,6 +6547,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-fremd-in-gruppe/.config/omarc
         ]
       }
     ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-fremd-in-gruppe/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-fremd-in-gruppe/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
     "SessionEnd": [
       {
         "hooks": [
@@ -6726,6 +6913,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-fremd-in-gruppe/.config/omarc
       }
     ],
     "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-fremd-in-gruppe/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-fremd-in-gruppe/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
       {
         "hooks": [
           {

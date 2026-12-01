@@ -78,11 +78,29 @@ check("Schritte: ohne Omarchy pacman und AUR einzeln",
       == [["sudo", "pacman", "-Syu"], ["paru", "-Sua"], ["flatpak", "update"]])
 check("Schritte: nichts zu tun: leer", up.steps({}, False, have_all) == [])
 
+day = up.REPEAT
+moves = [
+    up.item_move([("packages", 2)], True, True, True, 2 * day),    # nothing new
+    up.item_move([], False, True, False, 0),                       # all current
+    up.item_move([("packages", 2)], False, True, False, 2 * day),  # listed, not dealt with
+    up.item_move([("packages", 2)], False, True, True, day - 1),   # dealt with, too early
+    up.item_move([("packages", 2)], False, True, True, day),       # dealt with a day ago
+    up.item_move([("packages", 2)], False, False, False, day - 1), # gone, too early
+    up.item_move([("packages", 2)], False, False, False, day)]     # gone a day ago
+check("Update-Meldung (#410): neue Zahl ändert nur den Titel; neu nur nach erledigt und 24 h",
+      moves == ["", "drop", "retitle", "retitle", "say", "", "say"], moves)
+
 installed = set()
 unsaid = []
-real_which, real_unsay = feed.shutil.which, feed.buddy.unsay
+real_which, real_unsay, fake_say = feed.shutil.which, feed.buddy.unsay, feed.say
 feed.shutil.which = lambda program: "/usr/bin/" + program if program in installed else None
-feed.buddy.unsay = unsaid.append
+# The update item really goes into the sandbox's news.json (#410: listed, retitled, read).
+feed.buddy.unsay = lambda key: (unsaid.append(key), real_unsay(key))
+feed.say = lambda title, body="", **kw: (fake_say(title, body, **kw), feed.buddy.say(title, body, **kw))
+def read_up_to(when):
+    os.makedirs(feed.STATE_DIR, exist_ok=True)
+    with open(os.path.join(feed.STATE_DIR, "ui.json"), "w") as f:
+        json.dump({"lastRead": when}, f)
 try:
     installed.update({"checkupdates", "yay", "paru", "mise", "npm"})
     fresh(checkupdates=samples["pacman"], yay=samples["yay"], mise=samples["mise"], npm=samples["npm"],
@@ -99,9 +117,32 @@ try:
     feed.check_updates(st, quiet=False)
     check("Updates: gleiche Lage: still", said == [], said)
     fresh(checkupdates=(1, ""), yay=(1, "dies 1 -> 2\n"), mise=(0, "{}"), npm=(124, ""))
+    first = feed.buddy.listed("updates")
+    unsaid.clear()
     feed.check_updates(st, quiet=False)
-    check("Updates: Quelle kaputt: behält ihre letzte Zahl; neue Lage ersetzt die alte Meldung",
-          [s["title"] for s in said] == ["Updates: Omarchy, 3 Pakete, 1 npm"] and unsaid[-1] == "updates", said)
+    item = feed.buddy.listed("updates")
+    check("Updates: Quelle kaputt: behält ihre letzte Zahl; neue Lage ändert still den Titel (#410: gleiche Zeit, kein Pop-up)",
+          said == [] and unsaid == [] and (item["title"], item["time"]) == ("Updates: Omarchy, 3 Pakete, 1 npm", first["time"]),
+          (said, unsaid, item))
+    read_up_to(item["time"])
+    fresh(checkupdates=(1, ""), yay=(1, "dies 1 -> 2\njenes 1 -> 2\n"), mise=(0, "{}"), npm=(124, ""))
+    feed.check_updates(st, quiet=False)
+    check("Updates (#410): gelesen, aber noch keine 24 h: weiter still",
+          said == [] and feed.buddy.listed("updates") == dict(item, title="Updates: Omarchy, 4 Pakete, 1 npm"), said)
+    up.REPEAT = 0  # as if a day had passed
+    read_up_to(0)
+    fresh(checkupdates=(1, ""), yay=(1, "dies 1 -> 2\n"), mise=(0, "{}"), npm=(124, ""))
+    feed.check_updates(st, quiet=False)
+    check("Updates (#410): 24 h vorbei, aber nicht erledigt: weiter still",
+          said == [] and feed.buddy.listed("updates")["time"] == item["time"], said)
+    with open(os.path.join(feed.STATE_DIR, "ui.json"), "w") as f:
+        json.dump({"lastRead": 0, "readIds": {"news:x": item["time"]}}, f)  # the pop-up clicked away
+    fresh(checkupdates=(1, ""), yay=(1, ""), mise=(0, "{}"), npm=(124, ""))
+    feed.check_updates(st, quiet=False)
+    check("Updates (#410): erledigt und 24 h vorbei: kommt neu",
+          [s["title"] for s in said] == ["Updates: Omarchy, 2 Pakete, 1 npm"] and unsaid == ["updates"]
+          and feed.buddy.listed("updates")["time"] > item["time"], (said, unsaid))
+    up.REPEAT = day
     stamp = st["updates_checked"] = 1
     fresh(checkupdates=(1, ""), yay=(-1, ""), mise=(-1, ""), npm=(-1, ""))
     feed.check_updates(st, quiet=False)
@@ -109,14 +150,24 @@ try:
     unsaid.clear()
     fresh(checkupdates=(2, ""), yay=(1, ""), mise=(0, "{}"), npm=(0, ""))
     feed.check_updates(st, quiet=False)
-    check("Updates: alles aktuell: Meldung verschwindet", said == [] and unsaid == ["updates"], (said, unsaid))
+    check("Updates: alles aktuell: Meldung verschwindet",
+          said == [] and unsaid == ["updates"] and feed.buddy.listed("updates") is None, (said, unsaid))
+    fresh(checkupdates=(2, ""), yay=(1, "dies 1 -> 2\n"), mise=(0, "{}"), npm=(0, ""))
+    feed.check_updates(st, quiet=False)
+    check("Updates (#410): kurz nach der letzten Meldung wieder welche: noch nichts", said == [], said)
+    up.REPEAT = 0
+    feed.check_updates(st, quiet=False)
+    check("Updates (#410): … nach 24 h dann als neue Meldung", [s["title"] for s in said] == ["Updates: 1 Paket"], said)
+    up.REPEAT = day
+    feed.buddy.unsay("updates")
     installed.clear()
     st = {}
     fresh()
     feed.check_updates(st, quiet=False)
     check("Updates: kein Werkzeug da: nichts, kein Stempel", said == [] and "updates_checked" not in st, st)
 finally:
-    feed.shutil.which, feed.buddy.unsay = real_which, real_unsay
+    feed.shutil.which, feed.buddy.unsay, feed.say, up.REPEAT = real_which, real_unsay, fake_say, day
+    os.remove(os.path.join(feed.STATE_DIR, "ui.json"))
 
 # 2. Failed units: transient run-*.service ignored, only new ones reported.
 outputs["systemctl"] = (0, "nginx.service loaded failed failed Web\nrun-u42.service loaded failed failed x\n")
@@ -259,7 +310,18 @@ check("Aufräumen: Arten (Version je Programm, Morgengruß), Fremdes nie",
 check("Aufräumen: je Art bleibt nur der neueste, alles andere bleibt",
       [i["time"] for i in feed.buddy.newest_per_slot(old_news, feed.news_slot)] == [2, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17])
 check("Aufräumen: alte „Update-Check: Insel läuft“ (de/en) weg, „läuft wieder“ und Probleme bleiben",
-      [i["time"] for i in feed.tidy_news(old_news)] == [2, 6, 7, 8, 9, 10, 11, 12, 13, 16, 17])
+      [i["time"] for i in feed.tidy_news(old_news, 20)] == [2, 6, 7, 8, 9, 10, 11, 12, 13, 16, 17])
+# #397: what happened more than 7 days ago goes, by "happened" (else the arrival);
+# one that arrived late within the last day stays ("Für dich" may show it).
+D, T = 86400, 1795000000.0
+week = [{"time": T - 9 * D, "title": "alt"}, {"time": T - 7 * D - 60, "title": "knapp drüber"},
+        {"time": T - 7 * D + 60, "title": "knapp drin"}, {"time": T - 2 * D, "happened": T - 8 * D, "title": "spät, vorgestern gekommen"},
+        {"time": T - 3600, "happened": T - 10 * D, "title": "spät, eben gekommen"}, {"time": T - 60, "title": "neu"}]
+check("7 Tage: nach Ereigniszeit weg, eben verspätet Angekommenes bleibt (Für dich)",
+      [i["title"] for i in feed.tidy_news(week, T)] == ["knapp drin", "spät, eben gekommen", "neu"],
+      [i["title"] for i in feed.tidy_news(week, T)])
+B_DAYS = int(__import__("re").search(r"var newsKeepDays = (\d+)", open(os.path.join(os.path.dirname(FEED), "..", "shell", "IslandLogic.js")).read()).group(1))
+check("7 Tage: Grenze wie in der Insel", B_DAYS == 7 and feed.buddy.NEWS_DAYS == B_DAYS)
 
 # 5c. #373: say --replace and the event time, in the real news.json (sandbox HOME).
 B = feed.buddy
@@ -276,8 +338,14 @@ late = B.read_news(B.NEWS)[-2]
 check("say: Ereigniszeit als zweites Feld, die Ankunft bleibt jetzt; Zukunft: kein Feld",
       late["happened"] == 1000000000.0 and late["time"] > B.time.time() - 60 and news()[-1] == ("", "Zukunft", None), news())
 B.save_json(B.NEWS, old_news)
-B.filter_news(feed.tidy_news)
+B.filter_news(lambda i: feed.tidy_news(i, 20))
 check("Aufräumen in news.json", [i["time"] for i in B.read_news(B.NEWS)] == [2, 6, 7, 8, 9, 10, 11, 12, 13, 16, 17])
+# say() writes only what is younger than 7 days, with what was already there.
+B.save_json(B.NEWS, [dict(i, time=i["time"] - T + B.time.time(), **({"happened": i["happened"] - T + B.time.time()} if "happened" in i else {}))
+                     for i in week])
+B.say("frisch")
+check("say: lässt Älteres als 7 Tage weg", [i["title"] for i in B.read_news(B.NEWS)] == ["knapp drin", "spät, eben gekommen", "neu", "frisch"],
+      [i["title"] for i in B.read_news(B.NEWS)])
 B.save_json(B.NEWS, [])
 NOW = 1795000000.0
 def no_time(text):
@@ -440,9 +508,12 @@ try:
     st = {"update_counts": {"pacman": 3}, "omarchy_ready": True}
     feed.morning(st)
     feed.morning(st)
-    check("Morgengruß: einmal am Tag mit Tagesstand", [(s["title"], s["body"]) for s in said]
-          == [("Guten Morgen, Lea", "Updates: Omarchy, 3 Pakete")]
+    check("Morgengruß: einmal am Tag, nennt die Updates nicht (#410: die haben ihre eigene Meldung)",
+          [(s["title"], s["body"]) for s in said] == [("Guten Morgen, Lea", "")]
           and (said[0]["key"], said[0]["replace"]) == ("morning", True), said)
+    fresh()
+    feed.morning({"update_counts": {"pacman": 0}})
+    check("Morgengruß: nichts offen: System aktuell", [s["body"] for s in said] == ["System aktuell"], said)
     Clock.hour_now = 6
     fresh()
     feed.morning({})
@@ -574,9 +645,10 @@ class Auth(http.server.BaseHTTPRequestHandler):
         self.answer(401)
     def log_message(self, *a):
         pass
-server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Auth)
+server = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Auth)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{server.server_port}"
+LAN = "127.0.0.2"  # loopback too, but not an address the https rule lets through
 def kuma_config(**kuma_auth):
     with open(feed.buddy.CONFIG, "w") as f:
         json.dump({"feed": {"kuma": base + "/status/x", **({"kuma_auth": kuma_auth} if kuma_auth else {})}}, f)
@@ -621,7 +693,25 @@ check("Kuma-Login: Authorization geht nicht an das Ziel einer Weiterleitung",
       auth["seen"][:2] == [("/api/status-page/weg", "Bearer tok5"), ("/anderswo", None)], auth["seen"])
 kuma_config(token_url="http://auth.example.org/token", client_id="b", secret_file=secret_file)
 check("Kuma-Login: Token-Adresse ohne https wird abgelehnt (das Geheimnis reist dorthin)",
-      feed.test_kuma(base + "/status/x") == "unreachable" and len(auth["tokens"]) == 5, auth["tokens"])
+      feed.test_kuma(base + "/status/x") == "insecure" and len(auth["tokens"]) == 5, auth["tokens"])
+# #436: with a login the page itself must be https too. The stand-in listens on
+# every address, so a plain-http page that is not this machine by name can be asked.
+check("Kuma-Login: nur https oder dieser Rechner",
+      [feed.kuma_secure(u) for u in ("https://k.example/a", "http://127.0.0.1:1/a", "http://localhost/a", "http://[::1]:3001/a",
+                                     "http://k.example/a", "http://127.0.0.1.example/a", "ftp://localhost.example/a")]
+      == [True] * 4 + [False] * 3)
+lan = f"http://{LAN}:{server.server_port}"
+kuma_config(token_url=base + "/token", client_id="b", secret_file=secret_file)
+auth["seen"].clear()
+st, n = {}, len(said)
+feed.check_kuma(st, False, lan + "/status/x")
+feed.check_kuma(st, False, lan + "/status/x")
+check("Kuma-Login: Statusseite über http: Fehler, kein Token-Abruf, keine Anfrage, Neuigkeit sagt es",
+      feed.test_kuma(lan + "/status/x") == "insecure" and len(auth["tokens"]) == 5 and auth["seen"] == []
+      and [s["title"] for s in said[n:]] == [feed.t("feed.kuma.insecure")], (auth, said[n:]))
+kuma_config()
+check("Kuma: http ohne Login wie bisher: die Seite wird gefragt",
+      feed.test_kuma(lan + "/status/x") == "unreachable" and auth["seen"] == [("/api/status-page/x", None)], auth["seen"])
 kuma_config(token_url=base + "/token", client_id="b")
 check("Kuma-Login: unvollständig: nicht erreichbar", feed.test_kuma(base + "/status/x") == "unreachable")
 os.remove(feed.buddy.CONFIG)

@@ -324,7 +324,14 @@ feel "Claude-Rückfrage (O-Morchy meldet sich)"
 ask "${run}b1" "git push origin main"
 show "Zwei Rückfragen (blättern)"
 ask_tool "${run}c1" Bash '{"command": "echo drei", "description": "Galerie"}'
-show "Drei Rückfragen in der Warteschlange"
+show "Drei Rückfragen: eine Karte, Kopfzeile „Rückfrage 1 von 3“, eine Marke je Rückfrage (#398)"
+click "Nächste Rückfrage" view
+show "Drei Rückfragen: weitergeblättert, Kopfzeile und Marke sagen „Rückfrage 2 von 3“ (#399)"
+view true
+show "Große Ansicht: dieselbe Karte in „Für dich“, ohne Zeilen der wartenden Sitzungen (#399)" "$tall"
+view false
+click Erlauben "buddy-test-$(probe state | jq -r '.ask.session | sub("^buddy-test-"; "")')"
+show "Nach der Antwort: die Marke durchgestrichen, die Kopfzeile bei der nächsten"
 end_ask "${run}a1"; end_ask "${run}b1"; end_ask "${run}c1"
 sleep 0.5
 
@@ -350,6 +357,11 @@ codex_event "${run}x3" UserPromptSubmit /tmp/backup '{"prompt": "Prüf die Siche
 codex_event "${run}x3" Interrupt /tmp/backup
 view true
 show "Große Ansicht: Agents (Claude und Codex, Codex unterbrochen)" "$(size 700)"
+# #403: the agent's own list of steps as a line, a click unfolds the row's last steps.
+printf '{"session_id":"buddy-test-%s","cwd":"/tmp/website","hook_event_name":"PreToolUse","tool_name":"TodoWrite","tool_use_id":"g3","tool_input":{"todos":[{"content":"Entwurf","status":"completed"},{"content":"Startseite bauen","status":"in_progress"},{"content":"Prüfen","status":"pending"}]}}' "${run}y1" | "$hook"
+printf '{"session_id":"buddy-test-%s","cwd":"/tmp/website","hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"g2"}' "${run}y1" | "$hook"
+click website "buddy-test-${run}y1"
+show "Große Ansicht: Agents, eine Zeile aufgeklappt (Schritt-Zeile, letzte Schritte, #403)" "$(size 700)"
 view false
 end_ask "${run}x2"; end_ask "${run}y1"; end_ask "${run}x3"
 rm -f /tmp/buddy-test-farben.txt

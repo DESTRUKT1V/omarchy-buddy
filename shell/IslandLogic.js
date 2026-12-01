@@ -239,8 +239,9 @@ function dayLabel(t, now, lang) {
 // (newsUnread: by arrival) is unfolded by itself (#373: a late item under
 // its day is seen at once). `unfolded` (day key → true or false) is what the
 // user opened or closed since the view opened: an older day, or all of today;
-// it wins over the unread rule.
-// → [{ key, label, today, count, open, items (shown), more (today's row to
+// it wins over the unread rule. The older days show only inside their area
+// (newsOlder, #397), so the unread rule acts there.
+// → [{ key, label, today, count, unread, open, items (shown), more (today's row to
 //   fold or unfold, "" for none) and moreName, name (for a screen reader:
 //   day, count, folded or not) }]
 var newsTodayMax = 5
@@ -250,6 +251,16 @@ var newsTodayMax = 5
 // sorts and groups by it; unread, pop-ups and "Für dich" go by the arrival,
 // so an item that arrives late stands under its day and is still new.
 function newsTime(item) { return Number(item.happened || item.time || 0) }
+
+// How long news stays (#397): what happened more than newsKeepDays ago goes
+// (lib/buddy.py NEWS_DAYS deletes it, the island no longer shows it), except
+// while "Für dich" may still hold it (arrived since forYouSince, #373: a late item).
+var newsKeepDays = 7
+
+function newsKept(items, now) {
+  var from = now - newsKeepDays * 86400, since = forYouSince(now)
+  return items.filter(function(i) { return newsTime(i) >= from || Number(i.time || 0) > since })
+}
 
 function newsDays(items, now, unfolded, lang, lastRead, readIds) {
   var days = [], byKey = {}, today = dayKey(now)
@@ -265,18 +276,49 @@ function newsDays(items, now, unfolded, lang, lastRead, readIds) {
   }
   return days.map(function(d) {
     var count = d.all.length, byUser = unfolded[d.key]
-    var open = d.today || (byUser === undefined
-      ? d.all.some(function(i) { return newsUnread(i, lastRead === undefined ? Infinity : lastRead, readIds) }) : !!byUser)
+    var unread = d.all.filter(function(i) { return newsUnread(i, lastRead === undefined ? Infinity : lastRead, readIds) }).length
+    var open = d.today || (byUser === undefined ? unread > 0 : !!byUser)
     var cut = d.today && !unfolded[d.key] ? newsTodayMax : count
     var name = d.label + ", " + (count === 1 ? Strings.tl(lang, "news.one") : Strings.tl(lang, "news.many", count))
       + ", " + Strings.tl(lang, open ? "a11y.unfolded" : "a11y.folded")
     // Today's row below its items: "3 weitere heute", unfolded "weniger anzeigen".
     var more = !d.today || count <= newsTodayMax ? ""
       : Strings.tl(lang, cut < count ? "news.moreToday" : "news.lessToday", count - newsTodayMax)
-    return { key: d.key, label: d.label, today: d.today, count: count, open: open,
+    return { key: d.key, label: d.label, today: d.today, count: count, unread: unread, open: open,
              items: open ? d.all.slice(0, cut) : [], more: more,
              moreName: more && more + ", " + Strings.tl(lang, cut < count ? "a11y.folded" : "a11y.unfolded"), name: name }
   })
+}
+
+// The row below today that shows the older days (#397), from newsDays' days;
+// null when there are none. Folded it counts their unread items ("Zeige
+// ältere Neuigkeiten, 1 neu", strong); `open` (unfolded.older) until the view closes.
+// → { open, unread, text, name (for a screen reader: folded or not) }
+function newsOlder(days, open, lang) {
+  var older = days.filter(function(d) { return !d.today })
+  if (!older.length) return null
+  var unread = older.reduce(function(n, d) { return n + d.unread }, 0)
+  var text = open ? Strings.tl(lang, "news.olderHide")
+    : unread ? Strings.tl(lang, "news.olderNew", unread) : Strings.tl(lang, "news.older")
+  return { open: !!open, unread: open ? 0 : unread, text: text,
+           name: text + ", " + Strings.tl(lang, open ? "a11y.unfolded" : "a11y.folded") }
+}
+
+// What the news list shows, in order (#397): today, the row for the older
+// days (newsOlder, { key: "older", older }) and, unfolded, those days.
+function newsRows(days, older) {
+  var today = days.filter(function(d) { return d.today })
+  if (!older) return today
+  var row = { key: "older", older: older, label: "", today: false, count: 0, unread: 0, open: false, items: [], more: "", moreName: "", name: "" }
+  return today.concat([row], older.open ? days.filter(function(d) { return !d.today }) : [])
+}
+
+// The text under the news title: "news.empty" without any news, "news.emptyToday"
+// with only older ones (#397: those wait behind newsOlder), else "".
+function newsEmpty(items, now) {
+  if (!items.length) return "news.empty"
+  var today = dayKey(now)
+  return items.some(function(i) { return dayKey(newsTime(i)) === today }) ? "" : "news.emptyToday"
 }
 
 function greeting(hour, name, lang) {

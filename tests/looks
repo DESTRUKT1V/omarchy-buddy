@@ -47,11 +47,28 @@
 #   tests/looks DIR spaet    only a late news item (#373): an older day with an unread
 #                        item that arrived today is unfolded by itself, the other
 #                        older day stays folded, in the theme and a light one
+#   tests/looks DIR aelter   only the older news (#397): today's items, the row
+#                        "Zeige ältere Neuigkeiten" folded and unfolded, folded
+#                        with an unread older item and then unfolded (its day
+#                        open), and with nothing today; one item 9 days old
+#                        never shows, in the theme and a light one
+#   tests/looks DIR rueckfragen  only several requests at once (#398): the pop-up
+#                        with one request, with three (a subagent's permission, a
+#                        question, a plan; each paged to), the open view with the
+#                        three, the confirmation right after an answer, "2 von 3"
+#                        with its chip struck through, and seven (chips cut,
+#                        "+N"), in the theme and a light one
+#   tests/looks DIR agents   only the overview under "Agents" (#403): one agent at work;
+#                        three projects (a main checkout with two worktrees, one of
+#                        them done, subagents, a list of steps); a row unfolded to
+#                        its last steps; eight sessions (the resting ones fold);
+#                        long names and tasks; only resting ones (done, an error,
+#                        quiet, interrupted), in the theme and a light one
 #   LOOKS_LANG=en tests/looks DIR …   the texts in English (default German)
 #   LOOKS_ZOOM=1.05 tests/looks DIR …  a fixed zoom (default automatic; for a headless FALLBACK monitor)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ $# -eq 1 || ( $# -eq 2 && ( $2 == wetter || $2 == start || $2 == ki || $2 == icons || $2 == fuerdich || $2 == buendel || $2 == spaet ) ) ]] || { sed -n '2,51p' "$0"; exit 1; }
+[[ $# -eq 1 || ( $# -eq 2 && ( $2 == wetter || $2 == start || $2 == ki || $2 == icons || $2 == fuerdich || $2 == buendel || $2 == spaet || $2 == aelter || $2 == rueckfragen || $2 == agents ) ) ]] || { sed -n '2,68p' "$0"; exit 1; }
 mode=${2-}
 out=$(realpath -m "$1")
 mkdir -p "$out"
@@ -63,6 +80,7 @@ pid="" dbus="" asker="" music=""
 cleanup() {
   trap - EXIT INT TERM
   [[ -n $asker ]] && kill "$asker" 2>/dev/null
+  kill $(jobs -p) 2>/dev/null  # hooks still waiting for an answer (rueckfragen)
   [[ -n $music ]] && kill "$music" 2>/dev/null
   [[ -n $pid ]] && kill "$pid" 2>/dev/null
   [[ -n $dbus ]] && kill "$dbus" 2>/dev/null
@@ -81,6 +99,7 @@ ln -s "${OMARCHY_PATH:-/usr/share/omarchy}/shell/Commons" "$qs/Commons"
 ln -s "${OMARCHY_PATH:-/usr/share/omarchy}/shell/Ui" "$qs/Ui"
 ln -s "$PWD/shell" "$qs/buddy"
 ln -s "$PWD/bin" "$qs/bin"
+ln -s "$PWD/lib" "$qs/lib"  # Buddy.repo is $qs: News.qml runs lib/buddy.py at the start (#401)
 cp tests/looks.qml "$qs/shell.qml"
 mkdir -p "$box/home/.config/omarchy-buddy" "$box/home/.config/omarchy"
 echo "{\"language\": \"${LOOKS_LANG:-de}\", \"zoom\": ${LOOKS_ZOOM:-0}, \"weather\": $([[ $mode == wetter ]] && echo true || echo false)}" >"$box/home/.config/omarchy-buddy/config.json"
@@ -184,12 +203,11 @@ unask() {
 
 # The screen area: around the widget for the bar alone, otherwise the
 # island's surface (with the bar at its edge), in the layout's coordinates.
-shot() {  # name [bar]
-  sleep 1.2
+area() {  # [bar]: the area as grim takes it
   local sx sy sw sh wx wy ww wh left top w h g
   read -r sx sy sw sh wx wy ww wh left top < <(ipc omarchy-buddy.looks geometry)
   read -r w h < <(probe layout | jq -r '"\(.window.w) \(.window.h)"')
-  if [[ ${2-} == bar ]]; then
+  if [[ ${1-} == bar ]]; then
     case $edge in
       top) g="$((sx + wx + ww / 2 - 300)),$sy 600x70" ;;
       bottom) g="$((sx + wx + ww / 2 - 300)),$((sy + sh - 70)) 600x70" ;;
@@ -202,7 +220,11 @@ shot() {  # name [bar]
       left) g="$sx,$((sy + top)) ${w}x$h" ;;
     esac
   fi
-  grim -g "$g" "$out/$1.png"
+  echo "$g"
+}
+shot() {  # name [bar]
+  sleep 1.2
+  grim -g "$(area "${2-}")" "$out/$1.png"
 }
 
 # Until O-Morchy's emote (the request's "!") has run out (at most 4 s).
@@ -533,6 +555,216 @@ spaet_looks() {
   sleep 1; ipc omarchy-buddy open >/dev/null
   for theme in dunkel hell; do colors "$theme"; shot "spaet-$theme-alter-tag-auf"; done
 }
-case $mode in spaet) spaet_looks ;; wetter) weather_looks ;; start) start_looks ;; ki) ki_looks ;; icons) icons_looks ;; fuerdich) fuerdich_looks ;; buendel) buendel_looks ;; *) all_looks ;; esac
+# The older news (#397): today in sight, the older days behind their row.
+aelter_looks() {
+  edge=top
+  local theme now older
+  now=$(date +%s)
+  older=$(L "Zeige ältere Neuigkeiten" "Show older news")
+  ipc omarchy-buddy.looks bar true >/dev/null
+  write_news() {  # with today's items or not
+    jq -nc --argjson n "$now" --argjson today "$1" --arg a "$(L "Orca 1.4.2 erschienen" "Orca 1.4.2 released")" --arg b "$(L "Tests grün" "Tests green")" \
+        --arg c "$(L "Speicher fast voll" "Disk almost full")" --arg d "$(L "Neun Tage alt" "Nine days old")" '[
+      {time: ($n - 9 * 86400), source: "system", level: "info", title: $d, body: "", quiet: true},
+      {time: ($n - 5 * 86400), source: "system", level: "warn", title: $c, body: "/home: 4 GB", quiet: true},
+      {time: ($n - 3 * 86400 - 7200), source: "coding", level: "info", title: $a, body: "", quiet: true},
+      {time: ($n - 3 * 86400), source: "coding", level: "good", title: $b, body: "omarchy-buddy: 41", quiet: true},
+      {time: ($n - 86400), source: "coding", level: "good", title: $b, body: "omarchy-buddy: 42", quiet: true}]
+      + (if $today then [{time: ($n - 900), source: "coding", level: "info", title: $a, body: "", quiet: true},
+                         {time: ($n - 60), source: "coding", level: "good", title: $b, body: "omarchy-buddy: 43", quiet: true}] else [] end)' \
+      >"$news.tmp" && mv "$news.tmp" "$news"
+  }
+  write_news true
+  sleep 1; ipc omarchy-buddy open >/dev/null; sleep 1; ipc omarchy-buddy close >/dev/null; sleep 1  # all read
+  ipc omarchy-buddy open >/dev/null
+  for theme in dunkel hell; do colors "$theme"; shot "aelter-$theme-1-zu"; done
+  [[ $(probe testClick "$older" news) == ok ]] || echo "„$older“ nicht klickbar" >&2
+  for theme in dunkel hell; do colors "$theme"; shot "aelter-$theme-2-offen"; done
+  # Closing folds it again; a late item (#373) for three days ago arrives.
+  ipc omarchy-buddy close >/dev/null; sleep 1
+  bin/omarchy-buddy-say --source github --quiet --time "$((now - 3 * 86400 - 3600))" --key looks-aelter \
+    "$(L "Review angefragt in beispiel/werkzeug#12" "Review requested in beispiel/werkzeug#12")" "$(L "Schnellere Suche" "Faster search")" >/dev/null
+  sleep 1; ipc omarchy-buddy open >/dev/null
+  for theme in dunkel hell; do colors "$theme"; shot "aelter-$theme-3-zu-1-neu"; done
+  [[ $(probe testClick "$older" news) == ok ]] || echo "„$older, 1 neu“ nicht klickbar" >&2
+  for theme in dunkel hell; do colors "$theme"; shot "aelter-$theme-4-offen-neu"; done
+  ipc omarchy-buddy close >/dev/null; sleep 1
+  write_news false
+  sleep 1; ipc omarchy-buddy open >/dev/null
+  for theme in dunkel hell; do colors "$theme"; shot "aelter-$theme-5-heute-leer"; done
+}
+# Several requests at once (#398). Test sessions (buddy-test-…), so the test
+# IPC may click their answers; paging and the chips are "view".
+rueckfragen_looks() {
+  edge=top
+  local theme g i run=$XDG_RUNTIME_DIR/omarchy-buddy next prev
+  next=$(L "Nächste Rückfrage" "Next request") prev=$(L "Vorherige Rückfrage" "Previous request")
+  ipc omarchy-buddy.looks bar true >/dev/null
+  no_news
+  jq -nc '{session_id: "looks-1", cwd: "/tmp/insel", hook_event_name: "SessionEnd"}' | bin/omarchy-buddy-hook --codex >/dev/null
+  ev() {  # session cwd event extra-json [hook args]: one hook event (a request waits in the background)
+    local s=$1 c=$2 e=$3 x=$4; shift 4
+    jq -nc --arg s "buddy-test-rf-$s" --arg c "$c" --arg e "$e" --argjson x "$x" '{session_id: $s, cwd: $c, hook_event_name: $e} + $x' |
+      bin/omarchy-buddy-hook "$@" >/dev/null 2>&1
+  }
+  began() {  # session cwd prompt minutes last-command [hook args]: a round under way, one step done
+    local s=$1 c=$2 p=$3 m=$4 l=$5; shift 5
+    ev "$s" "$c" UserPromptSubmit "$(jq -nc --arg p "$p" '{prompt: $p}')" "$@"
+    ev "$s" "$c" PreToolUse "$(jq -nc --arg l "$l" '{tool_name: "Bash", tool_use_id: "t1", tool_input: {command: $l}}')" "$@"
+    ev "$s" "$c" PostToolUse '{"tool_name": "Bash", "tool_use_id": "t1"}' "$@"
+    flock "$run/lock" sh -c "jq --arg s 'buddy-test-rf-$s' '.[\$s].since -= $m * 60' '$run/state.json' >'$run/state.json.looks' && mv '$run/state.json.looks' '$run/state.json'"
+  }
+  allow() {  # session command [hook args]: a permission request
+    local s=$1 c=$2 l=$3; shift 3
+    ev "$s" "$c" PermissionRequest "$(jq -nc --arg l "$l" '{tool_name: "Bash", tool_input: {command: $l}}')" "$@" &
+    sleep 0.4
+  }
+  both() { for theme in dunkel hell; do colors "$theme"; shot "rueckfragen-$theme-$1"; done; }
+  # 1. One request: as calm as ever (no header, no chips).
+  began a /tmp/workspaces/companion/karte-282 "$(L "Buchstaben-Kreis statt Punkt bauen" "Build a letter circle instead of the dot")" 4 "npm test"
+  ev a /tmp/workspaces/companion/karte-282 PreToolUse '{"tool_name": "Read", "tool_use_id": "t2", "agent_id": "e1", "agent_type": "Explore", "tool_input": {"file_path": "/tmp/shell/components/Initial.qml"}}'
+  ev a /tmp/workspaces/companion/karte-282 PostToolUse '{"tool_name": "Read", "tool_use_id": "t2", "agent_id": "e1", "agent_type": "Explore"}'
+  ev a /tmp/workspaces/companion/karte-282 PermissionRequest "$(jq -nc --arg d "$(L "Build-Ordner leeren" "Empty the build folder")" \
+    '{tool_name: "Bash", agent_id: "e1", agent_type: "Explore", tool_input: {command: "rm -rf build/", description: $d}}')" &
+  sleep 1; calm
+  both 1-eine
+  # 2. Three: a question and a plan join.
+  began b /tmp/Projects/companion "$(L "Verlauf pro App bündeln" "Bundle the history per app")" 2 "git status"
+  ev b /tmp/Projects/companion PermissionRequest "$(jq -nc --arg q "$(L "Ab wie vielen Zeilen soll gebündelt werden?" "From how many rows on should it bundle?")" \
+    --arg a "$(L "3 Zeilen" "3 rows")" --arg b "$(L "5 Zeilen" "5 rows")" \
+    '{tool_name: "AskUserQuestion", tool_input: {questions: [{question: $q, header: "Bündel", multiSelect: false, options: [{label: $a, description: ""}, {label: $b, description: ""}]}]}}')" &
+  sleep 0.4
+  began c /tmp/workspaces/website/karte-334 "$(L "Spotify-Namen für Maria ergänzen" "Add the Spotify name for Maria")" 1 "grep -rn spotify compose/"
+  ev c /tmp/workspaces/website/karte-334 PermissionRequest "$(jq -nc --arg p "$(L "# Spotify-Namen umstellen\n\n1. Variable in docker-compose.yml ergänzen\n2. Dienst neu starten\n3. Im Dashboard prüfen" \
+    "# Switch the Spotify names\n\n1. Add the variable to docker-compose.yml\n2. Restart the service\n3. Check in the dashboard")" \
+    '{tool_name: "ExitPlanMode", tool_input: {plan: ($p | gsub("\\\\n"; "\n"))}}')" &
+  # #399: the context on the first line (a: 34 %, b: 82 %, over the threshold; c: unknown), and c
+  # without a window to go to (Claude's background service): "Beenden …" where "Zum Fenster" stands.
+  jq -nc '{sessions: {"buddy-test-rf-a": {context: 34}, "buddy-test-rf-b": {context: 82}}}' >"$run/usage.json"
+  sleep 600 & flock "$run/lock" sh -c "jq --argjson p $! '.[\"buddy-test-rf-c\"] += {origin: \"daemon\", pid: \$p}' '$run/state.json' >'$run/state.json.looks' && mv '$run/state.json.looks' '$run/state.json'"
+  sleep 1; calm
+  both 2-drei-1-freigabe
+  probe testClick "$next" view >/dev/null; both 2-drei-2-frage
+  probe testClick "$next" view >/dev/null; both 2-drei-3-plan
+  [[ $(probe testClick "$(L "Beenden …" "End …")" buddy-test-rf-c) == ok ]] || echo "„Beenden …“ nicht klickbar" >&2
+  both 2-drei-3-plan-beenden
+  [[ $(probe testClick "$(L Abbrechen Cancel)" buddy-test-rf-c) == ok ]] || echo "„Abbrechen“ nicht klickbar" >&2
+  probe testClick "karte-282 · Explore" view >/dev/null || probe testClick "$next" view >/dev/null
+  # 5. The open view: the same card alone (#399: no rows of the waiting sessions,
+  # "Zum Fenster" on the card), then paged to the third without an answer: "3 von 3".
+  ipc omarchy-buddy open >/dev/null; both 5-gross-drei
+  for i in 1 2; do probe testClick "$next" view >/dev/null; sleep 0.5; done
+  both 5-gross-drei-zur-dritten
+  for i in 1 2; do probe testClick "$prev" view >/dev/null; sleep 0.5; done
+  ipc omarchy-buddy close >/dev/null; sleep 0.6
+  # 3. An answer: the confirmation (taken at once), then "2 von 3" with the chip struck through.
+  colors dunkel; sleep 0.5; g=$(area)
+  probe testClick "$(L Erlauben Allow)" buddy-test-rf-a >/dev/null; sleep 0.25; grim -g "$g" "$out/rueckfragen-dunkel-3-bestaetigung.png"
+  both 3-nach-antwort
+  # 4. Seven in the stack: the chips are cut to the ones around the shown request.
+  began d /tmp/Projects/website "$(L "Startseite umbauen" "Rework the start page")" 6 "npm run build" --codex
+  allow d /tmp/Projects/website "git push origin main" --codex
+  began e /tmp/workspaces/buecher/karte-12 "$(L "Ausleihliste sortieren" "Sort the lending list")" 3 "pytest -q"
+  allow e /tmp/workspaces/buecher/karte-12 "pip install rapidfuzz"
+  began f /tmp/Projects/dotfiles "$(L "Waybar aufräumen" "Tidy up Waybar")" 9 "chezmoi diff" --codex
+  allow f /tmp/Projects/dotfiles "chezmoi apply"
+  began h /tmp/workspaces/companion/karte-301-ein-ziemlich-langer-zweigname "$(L "Wetter-Kachel prüfen" "Check the weather tile")" 12 "tests/run"
+  allow h /tmp/workspaces/companion/karte-301-ein-ziemlich-langer-zweigname "rm -rf node_modules"
+  sleep 1; calm
+  both 4-sieben
+  for i in 1 2 3; do probe testClick "$next" view >/dev/null; sleep 0.5; done
+  both 4-sieben-mitte
+  colors hell; sleep 0.5; g=$(area)
+  probe testClick "$(L Erlauben Allow)" "$(probe state | jq -r .ask.session)" >/dev/null; sleep 0.25; grim -g "$g" "$out/rueckfragen-hell-3-bestaetigung.png"
+  ipc omarchy-buddy open >/dev/null; both 5-gross-sieben; ipc omarchy-buddy close >/dev/null
+  probe state | jq -c .stack
+  for i in a b c d e f h; do ev "$i" /tmp SessionEnd '{}'; done
+}
+# The overview under "Agents" (#403). The sessions go straight into state.json
+# (the hook's fields, times from now), so every scene is the same each run.
+agents_looks() {
+  edge=top
+  local theme run=$XDG_RUNTIME_DIR/omarchy-buddy win
+  ipc omarchy-buddy.looks bar true >/dev/null
+  no_news
+  # A window to go to (any real one; nothing is ever clicked there), so the rows are not "im Hintergrund".
+  win=$(hyprctl clients -j 2>/dev/null | jq -r '.[0].address // ""')
+  scene() {  # the scene's sessions as a jq object of id → fields (times as seconds ago: since, updated; at inside running/last)
+    jq -n --argjson now "$(date +%s)" --arg win "$win" "$1"' | with_entries(.key |= "buddy-test-ag-" + .) | map_values(
+      {agent: "claude", state: "working", window: $win, origin: "terminal", detail: "", running: [], last: [], trail: [], worktree: false, branch: "main", updated: 2} + .
+      | .cwd //= .root | .checkout //= (.cwd | split("/") | last)
+      | .updated = $now - .updated | (if .since then .since = $now - .since else . end)
+      | .running |= map(.at = $now - (.at // 1)) | .last |= map(.at = $now - (.at // 5)))' >"$run/state.json.looks"
+    flock "$run/lock" mv "$run/state.json.looks" "$run/state.json"
+    sleep 0.6
+  }
+  both() { for theme in dunkel hell; do colors "$theme"; shot "agents-$theme-$1"; done; }
+  local P=/home/alex/Projects W=/home/alex/orca/workspaces
+  local t1 t2 t3 t4 t5
+  t1=$(L "Arbeitende Agents mit mehr Kontext zeigen" "Show working agents with more context")
+  t2=$(L "Karte #402 (vk Projekt 8): vk show 402, vk start 402. In der großen Ansicht kann man arbeitenden Agents nicht folgen" "Card #402 (vk project 8): vk show 402, vk start 402. In the open view working agents are hard to follow")
+  t3=$(L "Karte #400 (vk Projekt 8): vk show 400. Tests nach Updates" "Card #400 (vk project 8): vk show 400. Tests after updates")
+  t4=$(L "Spotify-Namen für Maria ergänzen" "Add the Spotify name for Maria")
+  t5=$(L "Route frei" "Clear the route")
+  local main wt done_ web work
+  main='{root: "'$P'/companion", prompt: "'$t1'", since: 130,
+          running: [{id: "1", tool: "Bash", detail: "git diff main...karte-402", agent: ""},
+                    {id: "2", tool: "Read", detail: "/x/shell/views/SessionList.qml", agent: "Explore", aid: "e1"}],
+          last: [{tool: "Grep", detail: "stateText", agent: "Plan", aid: "p1"}],
+          trail: [{tool: "Agent", detail: "Explore", agent: ""}, {tool: "Bash", detail: "orca-ide worktree create --name karte-402", agent: ""},
+                  {tool: "Bash", detail: "vk add 8 \"Agents-Übersicht\"", agent: ""}, {tool: "Read", detail: "/x/shell/components/AskCard.qml", agent: ""}]}'
+  wt='{root: "'$P'/companion", cwd: "'$W'/companion/karte-402-agents", worktree: true, branch: "karte-402-agents", prompt: "'$t2'", since: 380,
+        steps: {total: 5, done: 2, title: "'$(L "Regeln in SessionLogic.js" "Rules in SessionLogic.js")'"},
+        running: [{id: "1", tool: "Edit", detail: "/x/shell/SessionLogic.js", agent: ""}],
+        trail: [{tool: "Edit", detail: "/x/lib/hook.py", agent: ""}, {tool: "Read", detail: "/x/tests/hook-test.py", agent: "Explore", aid: "e2"},
+                {tool: "Read", detail: "/x/shell/views/SessionList.qml", agent: ""}, {tool: "Bash", detail: "node --test tests/session-logic.test.js", agent: ""}]}'
+  done_='{root: "'$P'/companion", cwd: "'$W'/companion/karte-400-tests", worktree: true, branch: "karte-400-tests", state: "done", updated: 735, since: 2000, prompt: "'$t3'",
+          trail: [{tool: "Bash", detail: "tests/live", agent: ""}, {tool: "Bash", detail: "git commit -m \"#400\"", agent: ""}, {tool: "Bash", detail: "vk done 400", agent: ""}]}'
+  web='{agent: "codex", root: "'$P'/website", cwd: "'$W'/website/karte-334", worktree: true, branch: "karte-334", prompt: "'$t4'", since: 40,
+         trail: [{tool: "Read", detail: "/x/docker-compose.yml", agent: ""}, {tool: "Bash", detail: "grep -rn spotify compose/", agent: ""}]}'
+  work='{root: "/home/alex/Work", branch: "", state: "done", updated: 190, since: 400, prompt: "'$t5'", trail: [{tool: "Bash", detail: "ip -4 -br a", agent: ""}]}'
+  # 1. One agent at work: no heading, the row says the project.
+  scene "{a: $main}"
+  jq -nc '{sessions: {"buddy-test-ag-a": {context: 71}, "buddy-test-ag-b": {context: 34}}}' >"$run/usage.json"
+  ipc omarchy-buddy open >/dev/null; sleep 1
+  both 1-einer
+  # 2. Three projects, as in the card's sketch.
+  scene "{a: $main, b: $wt, c: $done_, d: $web, e: $work}"
+  both 2-drei-projekte
+  # 3. A row unfolded to its last steps (and a resting one).
+  [[ $(probe testClick karte-402-agents buddy-test-ag-b) == ok ]] || echo "Zeile karte-402-agents nicht klickbar" >&2
+  probe testClick karte-400-tests buddy-test-ag-c >/dev/null
+  both 3-aufgeklappt
+  probe testClick karte-402-agents buddy-test-ag-b >/dev/null; probe testClick karte-400-tests buddy-test-ag-c >/dev/null
+  # 4. Eight sessions and more: the resting ones fold from the 8th row on.
+  local more='{root: "'$P'/companion", worktree: true, state: "done", since: 900, prompt: "'$t3'"}'
+  scene "{a: $main, b: $wt, c: $done_, d: $web, e: $work,
+          f: ($more + {cwd: \"$W/companion/karte-395\", updated: 300}), g: ($more + {cwd: \"$W/companion/karte-396\", updated: 500}),
+          h: ($more + {cwd: \"$W/companion/karte-397\", updated: 800}), i: ($more + {cwd: \"$W/companion/karte-398\", updated: 1100}),
+          j: {root: \"$P/buecher\", state: \"done\", updated: 60, prompt: \"$(L "Ausleihliste sortieren" "Sort the lending list")\"},
+          k: {root: \"$P/dotfiles\", agent: \"codex\", state: \"idle\", updated: 400}}"
+  both 4-acht
+  probe testClick "+" view >/dev/null; both 4-acht-alle; probe testClick "$(L weniger less)" view >/dev/null
+  # 5. Long names and tasks, many subagents, a full list of steps.
+  local long="$(L "Bitte bau die komplette Übersicht der Agents um, sodass arbeitende Sitzungen mit Aufgabe, Schritt und Subagents erscheinen und nichts abgeschnitten wirkt" "Please rebuild the whole agents overview so that working sessions show their task, step and subagents and nothing looks cut off")"
+  scene "{a: {root: \"$P/ein-ziemlich-langer-projektname-fuer-die-insel\", cwd: \"$W/ein-ziemlich-langer-projektname-fuer-die-insel/karte-301-ein-ziemlich-langer-zweigname-mit-zusatz\", worktree: true, prompt: \"$long\", since: 7300,
+              steps: {total: 12, done: 11, title: \"$long\"},
+              running: [{id: \"1\", tool: \"Bash\", detail: \"flock /tmp/omarchy-buddy-looks.lock tests/looks /tmp/claude-1000/looks-403/nachher agents && tests/run && git status --short\", agent: \"\"},
+                        {id: \"2\", tool: \"Read\", detail: \"/x/a.qml\", agent: \"general-purpose\", aid: \"1\"}, {id: \"3\", tool: \"Grep\", detail: \"overview\", agent: \"Explore\", aid: \"2\"},
+                        {id: \"4\", tool: \"Bash\", detail: \"ls\", agent: \"Explore\", aid: \"3\"}, {id: \"5\", tool: \"WebFetch\", detail: \"https://doc.qt.io/qt-6/qml-qtquick-text.html\", agent: \"Plan\", aid: \"4\"}]},
+          b: {root: \"$P/ein-ziemlich-langer-projektname-fuer-die-insel\", state: \"done\", updated: 1500, branch: \"feature/ein-sehr-langer-zweigname-im-hauptcheckout\", prompt: \"$long\"},
+          c: {root: \"$P/x\", state: \"done\", updated: 20, error: true, error_text: \"$(L "Limit erreicht" "Limit reached")\", prompt: \"$long\"}}"
+  jq -nc '{sessions: {"buddy-test-ag-a": {context: 93}, "buddy-test-ag-b": {context: 61}}}' >"$run/usage.json"
+  both 5-lang
+  # 6. Only resting ones: done, an error, quiet, interrupted, never worked.
+  scene "{a: ($main + {state: \"done\", updated: 240, running: []}), c: $done_, e: $work,
+          f: {root: \"$P/website\", state: \"working\", updated: 900, since: 1500, prompt: \"$t4\"},
+          g: {root: \"$P/buecher\", agent: \"codex\", state: \"interrupted\", updated: 100, prompt: \"$(L "Ausleihliste sortieren" "Sort the lending list")\"},
+          h: {root: \"$P/dotfiles\", state: \"done\", updated: 30, error: true, error_text: \"$(L "Limit erreicht" "Limit reached")\", prompt: \"$t1\"},
+          i: {root: \"$P/notizen\", state: \"idle\", updated: 600}}"
+  both 6-nur-ruhende
+  echo '{}' >"$run/state.json"
+}
+case $mode in agents) agents_looks ;; rueckfragen) rueckfragen_looks ;; aelter) aelter_looks ;; spaet) spaet_looks ;; wetter) weather_looks ;; start) start_looks ;; ki) ki_looks ;; icons) icons_looks ;; fuerdich) fuerdich_looks ;; buendel) buendel_looks ;; *) all_looks ;; esac
 grep -iE 'error|warn' "$box/log" | grep -v 'portal' >&2 || true
 echo "Fotos in $out"

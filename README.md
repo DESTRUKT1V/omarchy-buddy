@@ -447,6 +447,14 @@ within 30 s the terminal is where you answer. Oh My Pi's requests show as
   until it is done. If a session asks only in the terminal, pop-ups go
   through. Whatever arrives while the big view is open waits and pops up
   after it closes (several as a summary).
+- **Several requests**: one card, headed "Request 2 of 3", with a chip per
+  waiting request (project, branch or worktree, agent; answered ones struck
+  through, a click goes there). It names who asks (agent, main session or
+  subagent, working or waiting since when, its context), the task (your last
+  prompt) and the last step. After your answer it confirms ("Allowed") and
+  the next one slides in; arrows, chips and a sideways swipe page without
+  answering. The big view's "For you" shows the same card. A session without
+  a window has "End …" on the card (asks first).
 - **Questions with choices** (AskUserQuestion): click the options; with one
   question and a single choice the click answers right away, otherwise
   "Answer". "Own answer" is the last option and opens a text field. 300 s.
@@ -456,7 +464,7 @@ within 30 s the terminal is where you answer. Oh My Pi's requests show as
 - **Ticker**: which tool is running right now, in the peek and in the
   session list; while agents work the pill only shows O-Morchy, thinking.
   A text too long for it scrolls once, then ends in "…".
-- **Limits**: a session's context from 60 % on its card. From `"limitWarn"`
+- **Limits**: a session's context beside its row (a resting one from 60 % on). From `"limitWarn"`
   in `config.json` (default 80 %, `0` = never) one pop-up per window; the
   5-hour and weekly numbers themselves are in Omarchy's Agents panel. They
   only come through the status line (hooks don't get them), which is why the
@@ -468,9 +476,18 @@ within 30 s the terminal is where you answer. Oh My Pi's requests show as
   `claude --bg`, or whose terminal was closed) are listed as "in the
   background", in their own colour, without "To the window". "End …" asks
   first and then sends SIGTERM to that claude process.
-- **Session list**: clicking a card jumps to its terminal (not while a request
-  waits, then only through the buttons); "×" hides it until its next hook
-  event. Sorted by state (waiting first, quiet ones last). A session without
+- **Session list**: grouped by project (one repository: its main checkout
+  and the worktrees of it, read from `.git` without starting git; otherwise
+  the folder). A project with several sessions gets a heading ("companion,
+  3 agents, 2 working") and its worktrees are indented. A working session is
+  marked and says its task (your last prompt, its first sentence), "Step 3 of
+  5: …" when the agent keeps a list of steps of its own (a tool whose input
+  holds `todos` or `plan` entries with a status), what it does right now and
+  its subagents with their steps; a resting one is one grey line ("done for
+  12 min"). A click on a row unfolds its last five steps (kept in
+  `state.json` until your next prompt), the arrow beside "×" jumps to its
+  terminal, "×" hides it until its next hook event. From the 8th row on the
+  resting ones fold behind "+N more". A session without
   events for 30 min drops off the list; after 12 h it is removed from
   `state.json`.
 - **Errors**: if Claude stops with an API error, a pop-up says what happened
@@ -572,15 +589,19 @@ has sent something.
 it at once): pending updates, full disks, failed services, crashes, new Claude Code
 and Omarchy versions, Orca releases (only with Orca installed: a hint with a
 link to the release, the buddy never downloads or installs Orca) and a morning
-greeting with your first name (from the system). Of the version news only the
+greeting with your first name (from the system; it does not name the updates,
+they have their own item). Of the version news only the
 newest per program stays, of the morning greetings only the newest. The very
 first run only records the current state.
 
 The list shows, sorts and groups an item by when it happened (`"happened"` in
 `news.json`: a GitHub notification's last activity, `omarchy-buddy-say
 --time`), so a late item stands under its own day; unread, the pop-up and
-"For you" go by its arrival. An older day with something unread is unfolded
-when the island opens.
+"For you" go by its arrival. The list shows today only (five items, the rest
+behind "N more today"); the last 7 days are behind "Show older news" (with a
+count when something there is unread; after the click a day with something
+unread is unfolded), and what happened more than 7 days ago is removed from
+`news.json`.
 
 Crashes are your own programs' core dumps since the last run (`coredumpctl`,
 read only), all of them in one item with the programs' names. A click hands
@@ -600,7 +621,9 @@ installed, each check read-only and without root: Omarchy and pacman
 (`checkupdates`), the AUR (`yay`/`paru -Qua`), `mise`, `npm -g`, `pnpm -g`,
 Flatpak and rustup (mise only counts tools that are installed, not Omarchy's
 lazy ones). One item names them all ("Updates: Omarchy,
-12 packages, 3 mise tools, 2 npm"); it is replaced when that changes and goes
+12 packages, 3 mise tools, 2 npm"); when that changes, only its title changes
+(no new pop-up, read stays read; it comes up as new only when you had read it
+and a day has passed since it last came up), and it goes
 away when everything is current. A source that fails or is offline keeps its
 last answer. "Update" opens a floating terminal (`omarchy-buddy-update`) that
 runs the updates one by one, on Omarchy `omarchy update` last (pacman, AUR;
@@ -633,7 +656,11 @@ in BatchMode). A remote whose address carries a password or token
 (`https://user:token@…`, also one added by an `insteadOf`) is never asked or
 fetched from: git would hand the full address to its HTTPS helper as an
 argument, which other accounts can read in the process list (#257). New versions join the update item ("Updates: …, 2 plugins,
-oh-my-zsh, 1 git repo"). In the update terminal, before `omarchy update`:
+oh-my-zsh, 1 git repo"). oh-my-zsh itself only counts while its own update is
+off (`zstyle ':omz:update' mode disabled` or `DISABLE_AUTO_UPDATE=true` in
+`~/.zshrc`, which is only read): otherwise it reminds or updates by itself and
+the page says "Not counted: oh-my-zsh looks for its own updates"; its custom
+plugins and themes are watched either way. In the update terminal, before `omarchy update`:
 Omarchy plugins through `omarchy plugin update ID` (it shows the diff and
 asks), oh-my-zsh through its own upgrade script (what `omz update` runs) and
 the others with fetch and `merge --ff-only`, each after its log and diff and a
@@ -671,7 +698,9 @@ is only in `config.json`:
 
 `token_url` is the `token_endpoint` from the login server's
 `/.well-known/openid-configuration` (https only); `secret_file` holds the
-client secret alone (`chmod 600`). Each run asks for a token with scope
+client secret alone (`chmod 600`). With `kuma_auth` the status page must be
+https too (or 127.0.0.1, localhost, ::1): over http nothing is sent, and the
+settings page and an item say so. Each run asks for a token with scope
 `authelia.bearer.authz` and the status page's API prefix
 (`https://HOST/api/status-page/`) as resource,
 sends it as `Authorization: Bearer` (never on to a redirect) and, on a 401,

@@ -7,6 +7,7 @@
 #   clones()                those and the ones not watched for their own config:
 #                           ("~/path", kind, plain)
 #   switched_off()          those the settings switched off
+#   self_updating(found)    oh-my-zsh while its own update is on (#410)
 #   watched(url, own)       the remote is someone else's public https repo
 #   safe(path, remote)      git may contact the remote: no credentials in its URLs
 #   check(path, kind)       "new", "build" (only reported), "current",
@@ -215,6 +216,34 @@ def switched_off():
     """The clones switched off in the settings: "gitRepos": {"~/path": false}."""
     raw = buddy.config().get("gitRepos")
     return {p for p, v in raw.items() if v is False} if isinstance(raw, dict) else set()
+
+
+OMZ_MODE = re.compile(r"""^[ \t]*zstyle[ \t]+(['"]?):omz:update\1[ \t]+mode[ \t]+['"]?(\w+)""", re.M)
+OMZ_OLD = re.compile(r"""^[ \t]*(?:export[ \t]+)?DISABLE_AUTO_UPDATE=['"]?true\b""", re.M)
+
+
+def omz_updates_itself(zshrc):
+    """oh-my-zsh's own update is on, from the text of ~/.zshrc, as its
+    check_for_upgrade.sh decides: the last `zstyle ':omz:update' mode …`
+    counts (auto, reminder, prompt: on; disabled: off), without one the old
+    DISABLE_AUTO_UPDATE=true switches it off, and nothing set is on (prompt).
+    Only read, never run, so not seen: a setting in a file ~/.zshrc sources,
+    inside an `if`, under another pattern (':omz:*') or with ZDOTDIR
+    elsewhere. Then it counts as on and oh-my-zsh is left to itself."""
+    modes = OMZ_MODE.findall(zshrc)
+    return modes[-1][1] != "disabled" if modes else not OMZ_OLD.search(zshrc)
+
+
+def self_updating(found, home=None):
+    """The clones of `found` that look for their own updates and are left to
+    that (#410): ~/.oh-my-zsh while omz_updates_itself(). Its custom plugins
+    and themes (kind "zsh") have no update of their own and stay."""
+    try:
+        with open(os.path.join(home or buddy.HOME, ".zshrc"), errors="replace") as f:
+            zshrc = f.read()
+    except OSError:
+        zshrc = ""
+    return {p for p, k in found.items() if k == "omz"} if omz_updates_itself(zshrc) else set()
 
 
 def local(path, kind):

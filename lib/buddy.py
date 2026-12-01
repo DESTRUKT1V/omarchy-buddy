@@ -26,6 +26,8 @@ CONFIG = os.path.join(CONFIG_DIR, "config.json")
 NEWS = os.path.join(STATE_DIR, "news.json")
 NEWS_RAM = os.path.join(RUN_DIR, "news.json")  # "Verlauf: gar nicht": only in memory (tmpfs)
 NEWS_KEEP = 100
+NEWS_DAYS = 7  # #397: what happened longer ago goes (IslandLogic.newsKeepDays)
+FOR_YOU_SECONDS = 25 * 3600  # "Für dich" holds an item up to a day after the hour it arrived in (IslandLogic.forYouSince)
 POPUP_ONLY_SECONDS = 60  # say --popup-only: long enough for the island to read it
 TEST_KEY = "buddy-test-"  # tests/gallery's items; they do not count against NEWS_KEEP
 SAY = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin", "omarchy-buddy-say")
@@ -131,18 +133,27 @@ def popup_only(item):
     return bool(item.get("popup_only")) or (str(item.get("key", "")).startswith("done-") and item.get("level") == "good")
 
 
+def news_kept(items, now):
+    """items without what happened more than NEWS_DAYS ago ("happened", else
+    the arrival "time"), except while "Für dich" may still show it (#373: an
+    item that arrives late)."""
+    cut, since = now - NEWS_DAYS * 86400, now - FOR_YOU_SECONDS
+    return [i for i in items if float(i.get("happened") or i.get("time") or 0) >= cut or float(i.get("time") or 0) > since]
+
+
 def place_news(mode, add=None, drop_key=""):
     """Under the lock: the news from both places (disk and memory) into the
     one the mode wants, the other emptied; "noText" drops the private text
     (prompt, command) of older items. add: one more item; drop_key: without
     the items with this key (say --replace). Times are unique, so an item in
-    both places counts once. Pop-up-only items go after a minute."""
+    both places counts once. Pop-up-only items go after a minute, the others
+    after NEWS_DAYS (news_kept)."""
     old = time.time() - POPUP_ONLY_SECONDS
     items = {i.get("time", 0): i for i in read_news(NEWS) + read_news(NEWS_RAM)
              if not (popup_only(i) and float(i.get("time") or 0) < old) and not (drop_key and i.get("key") == drop_key)}
     if add:
         items[add["time"]] = add
-    items = sorted(items.values(), key=lambda i: i.get("time", 0))
+    items = sorted(news_kept(items.values(), time.time()), key=lambda i: i.get("time", 0))
     test = [i for i in items if str(i.get("key", "")).startswith(TEST_KEY)]
     items = sorted([i for i in items if i not in test][-NEWS_KEEP:] + test, key=lambda i: i.get("time", 0))
     if mode == "noText":
@@ -231,6 +242,39 @@ def filter_news(keep):
             kept = keep(items)
             if len(kept) != len(items):
                 save_json(path, kept, ensure_ascii=False)
+
+
+def listed(key):
+    """The newest news item with this key, None without one."""
+    items = [i for i in read_news(NEWS) + read_news(NEWS_RAM) if i.get("key") == key]
+    return max(items, key=lambda i: i.get("time", 0), default=None)
+
+
+def retitle(key, title):
+    """A new title for the items with this key, in place: the time (the
+    item's id) stays, so nothing pops up and read stays read (#410)."""
+    with news_lock() as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for path in (NEWS, NEWS_RAM):
+            items = read_news(path)
+            hits = [i for i in items if i.get("key") == key and i.get("title") != title]
+            for i in hits:
+                i["title"] = title
+            if hits:
+                save_json(path, items, ensure_ascii=False)
+
+
+def news_done(item):
+    """The user has read the news item or dealt with it, as the island keeps
+    it in ui.json (Prefs.qml): up to lastRead, or its time among readIds/doneIds."""
+    try:
+        with open(os.path.join(STATE_DIR, "ui.json")) as f:
+            ui = json.load(f)
+        when = item.get("time", 0)
+        return when <= float(ui.get("lastRead") or 0) or any(
+            when in (ui.get(k) or {}).values() for k in ("readIds", "doneIds"))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
 
 
 def unsay(key):

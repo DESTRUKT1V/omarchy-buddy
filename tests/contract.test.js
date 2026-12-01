@@ -73,6 +73,13 @@ const members = [
   // Helper.qml (#255): a start failure shows only as runningChanged.
   ["Io", "Quickshell.Io/Process", ["running", "command", "stdinEnabled", "stdout", "started", "exited", "runningChanged", "signal", "write"]],
   ["Io", "Quickshell.Io/SplitParser", ["splitMarker"]],
+  // #281: the app icon over the .desktop file (Notifications.qml entryIcon, iconOf;
+  // "check": iconPath(name, true) answers "" for an unknown name). Without these
+  // every sender falls back to its letter circle, with no load error.
+  ["", "Quickshell/DesktopEntries", ["applications", "heuristicLookup"]],
+  ["", "Quickshell/DesktopEntry", ["name", "icon"]],
+  ["", "Quickshell/ObjectModel", ["values"]],
+  ["", "Quickshell/Quickshell", ["iconPath", "check", "execDetached", "env"]],
 ]
 
 for (const [dir, name, wanted] of members) {

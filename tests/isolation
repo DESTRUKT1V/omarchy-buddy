@@ -40,6 +40,7 @@ ln -s "${OMARCHY_PATH:-/usr/share/omarchy}/shell/Commons" "$qs/Commons"
 ln -s "${OMARCHY_PATH:-/usr/share/omarchy}/shell/Ui" "$qs/Ui"
 ln -s "$PWD/shell" "$qs/buddy"
 ln -s "$PWD/bin" "$qs/bin"
+ln -s "$PWD/lib" "$qs/lib"  # Buddy.repo is $qs: News.qml runs lib/buddy.py at the start (#401)
 cp tests/looks.qml "$qs/shell.qml"
 config=$box/home/.config/omarchy-buddy/config.json
 echo '{"language": "de", "zoom": 0, "weather": false}' >"$config"
@@ -107,6 +108,10 @@ rest() {  # the island back at rest: no requests, no pop-ups, view closed
   until_true '.asks == 0 and .toast == null and (.queue | length) == 0 and (.opened | not)' 6
 }
 
+# A helper of the island's that fails at the start (a file the stand-in tree lacks, #401) shows here by name.
+sleep 1
+check "Start ohne Pop-up der Insel" "$([[ $(st .toast) == null ]]; echo $?)" "$(st '.toast | "\(.title): \(.body)"')"
+
 # 0. Undisturbed, the test acts on its own things, also in the view it opened.
 ask buddy-test-ok
 until_true '.ask.session == "buddy-test-ok"' 6
@@ -138,12 +143,14 @@ check "echte Anfrage kommt dazwischen: Klick abgewiesen" "$([[ $r == interrupted
 check "… der Lauf bleibt gestoppt" "$([[ $(probe testInterrupted) == ask ]]; echo $?)" "$(probe testInterrupted)"
 r=$(probe testOpen true)
 check "… auch Öffnen abgewiesen" "$([[ $r == interrupted:ask ]]; echo $?)" "Antwort $r"
+r=$(probe testSwipe next)
+check "… auch Wischen abgewiesen (#398)" "$([[ $r == interrupted:ask && $(st .ask.session) == buddy-test-iso ]]; echo $?)" "Antwort $r, gezeigt $(st .ask.session)"
 sleep 1
 check "… keine der Anfragen beantwortet" "$([[ -z $(answered echt-1) && -z $(answered buddy-test-iso) ]]; echo $?)" \
   "echt: $(answered echt-1), Test: $(answered buddy-test-iso)"
 
-# 2. Without a run, in the open view (both requests' buttons side by side):
-# only the named test session's "Erlauben".
+# 2. Without a run, in the open view (the card shows the older request, the
+# test's): only the named test session's "Erlauben".
 probe testEnd >/dev/null
 ipc omarchy-buddy open >/dev/null
 until_true '.opened' 2

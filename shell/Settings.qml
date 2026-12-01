@@ -209,7 +209,7 @@ Scope {
     onDone: (result, output) => {
       if (again) { again = false; settings.checkKuma() }
       else if (url === settings.values.feed.kuma)
-        settings.kumaCheck = result === "ok" && output.trim() === "ok" ? "ok" : "unreachable"
+        settings.kumaCheck = result === "ok" && ["ok", "insecure"].indexOf(output.trim()) !== -1 ? output.trim() : "unreachable"
     }
   }
   Helper {

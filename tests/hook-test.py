@@ -266,8 +266,10 @@ check("omarchy-buddy-say: Ordner 700", mode(news_dir) == 0o700)
 check("omarchy-buddy-say: news.json 600", mode(os.path.join(news_dir, "news.json")) == 0o600)
 check("omarchy-buddy-say: lock 600", mode(os.path.join(news_dir, "lock")) == 0o600)
 # A gallery's test items (key buddy-test-…) push no real item out of the 100 (#126).
+# Times two hours ago: older than 7 days would go anyway (#397).
+T0 = time.time() - 7200
 with open(os.path.join(news_dir, "news.json"), "w") as f:
-    json.dump([{"time": i, "title": f"echt{i}"} for i in range(1, 100)], f)
+    json.dump([{"time": T0 + i, "title": f"echt{i}"} for i in range(1, 100)], f)
 for k in range(3):
     subprocess.run([SAY, "--key", f"buddy-test-{k}", "Galerie"], env=dict(ENV, XDG_STATE_HOME=os.path.join(RT, "state")), check=True)
 titles = [i["title"] for i in json.load(open(os.path.join(news_dir, "news.json")))]
@@ -279,9 +281,9 @@ check("omarchy-buddy-say: echte Grenze bleibt 100", len(titles) == 103 and "echt
 # --popup-only (#173): only for the island's pop-up; after a minute it leaves news.json,
 # as do finished runs from before #173 (done-… at level good), errors stay.
 with open(os.path.join(news_dir, "news.json"), "w") as f:
-    json.dump([{"time": 1, "title": "alt fertig", "level": "good", "key": "done-a-1"},
-               {"time": 2, "title": "alt Fehler", "level": "error", "key": "done-b-2"},
-               {"time": 3, "title": "alt nur Pop-up", "popup_only": True}], f)
+    json.dump([{"time": T0 + 1, "title": "alt fertig", "level": "good", "key": "done-a-1"},
+               {"time": T0 + 2, "title": "alt Fehler", "level": "error", "key": "done-b-2"},
+               {"time": T0 + 3, "title": "alt nur Pop-up", "popup_only": True}], f)
 subprocess.run([SAY, "--popup-only", "fertig"], env=dict(ENV, XDG_STATE_HOME=os.path.join(RT, "state")), check=True)
 news = json.load(open(os.path.join(news_dir, "news.json")))
 check("omarchy-buddy-say --popup-only: markiert, alte Fertigmeldungen weg",
@@ -371,6 +373,7 @@ check("Laufband: zwei Werkzeuge", [r["id"] for r in running] == ["t1", "t2"] and
       and running[1]["agent"] == "Explore")
 run(event=tool("PostToolUse", "t1"))
 check("Laufband: t1 fertig", [r["id"] for r in state()["s3"]["running"]] == ["t2"])
+check("Letzter Schritt: t1 der Hauptsitzung (#398)", [dict(x, at=0) for x in state()["s3"].get("last")] == [{"tool": "Bash", "detail": "npm test", "agent": "", "at": 0}])
 run(event=tool("PostToolUseFailure", "t3"))
 run(event=tool("PreToolUse", "t3"))
 check("Laufband: überholtes Pre kommt nicht zurück", [r["id"] for r in state()["s3"]["running"]] == ["t2"])
@@ -379,6 +382,12 @@ check("Laufband: Fragen nicht", [r["id"] for r in state()["s3"]["running"]] == [
 run(event=tool("PreToolUse", "t4", tool_input={"command": "npm run build", "timeout": 600000}))
 check("Laufband: eigener Timeout in Sekunden", state()["s3"]["running"][-1]["timeout"] == 600
       and "timeout" not in state()["s3"]["running"][0])
+run(event=tool("PostToolUse", "t4"))
+run(event=tool("PreToolUse", "t6", agent_id="a1", agent_type="Explore", tool_input={"command": "x" * 300}))
+run(event=tool("PostToolUse", "t6", agent_id="a1", agent_type="Explore"))
+last = state()["s3"]["last"]
+check("Letzter Schritt: je Agent der neueste, gekürzt", [(x["agent"], x["detail"][:13]) for x in last] == [("", "npm run build"), ("Explore", "x" * 13)]
+      and len(last[1]["detail"]) <= 120, f"{last}")
 run(event={"session_id": "s3", "cwd": "/x/proj", "hook_event_name": "Stop"})
 check("Laufband: Stop leert", state()["s3"]["running"] == [])
 run(event=tool("PostToolUse", "t2"))
@@ -386,6 +395,83 @@ check("spätes PostToolUse nach Stop: bleibt fertig", state()["s3"]["state"] == 
 run(event={"session_id": "s3", "cwd": "/x/proj", "hook_event_name": "UserPromptSubmit", "prompt": "weiter"})
 run(event=tool("PostToolUse", "t5"))
 check("PostToolUse im nächsten Lauf: working", state()["s3"]["state"] == "working")
+check("Letzter Schritt: die neue Runde beginnt ohne", state()["s3"]["last"] == [])
+check("Schritt-Ring (#403): die neue Runde beginnt ohne", state()["s3"]["trail"] == [])
+
+# 11a. The overview (#403): the last steps as a ring, subagents told apart by
+#      their id, the agent's own list of steps, and where the session works.
+for n in range(10):
+    run(event=tool("PreToolUse", f"r{n}", sid="s3r", tool_input={"command": f"schritt {n} " + "x" * 300}))
+    run(event=tool("PostToolUse", f"r{n}", sid="s3r"))
+trail = state()["s3r"]["trail"]
+check("Schritt-Ring: höchstens 8, die neuesten, gekürzt, ohne Zeit", len(trail) == 8 and trail[-1]["detail"].startswith("schritt 9")
+      and trail[0]["detail"].startswith("schritt 2") and all(len(x["detail"]) <= 120 and set(x) == {"tool", "detail", "agent"} for x in trail), f"{trail}")
+for aid in ("a1", "a2"):
+    run(event=tool("PreToolUse", "sub-" + aid, sid="s3r", agent_id=aid, agent_type="Explore"))
+    run(event=tool("PostToolUse", "sub-" + aid, sid="s3r", agent_id=aid, agent_type="Explore"))
+run(event=tool("PreToolUse", "sub-run", sid="s3r", agent_id="a2", agent_type="Explore"))
+last = state()["s3r"]["last"]
+check("Subagents: zwei gleicher Art bleiben zwei", [x.get("aid") for x in last] == [None, "a1", "a2"]
+      and state()["s3r"]["running"][-1]["aid"] == "a2" and state()["s3r"]["trail"][-1]["aid"] == "a2", f"{last}")
+run(event={"session_id": "s3r", "cwd": "/x/proj", "hook_event_name": "SubagentStop", "agent_id": "a2", "agent_type": "Explore"})
+check("SubagentStop: seine Schritte gehen, der Ring bleibt", [x.get("aid") for x in state()["s3r"]["last"]] == [None, "a1"]
+      and state()["s3r"]["running"] == [] and len(state()["s3r"]["trail"]) == 8)
+todos = [{"content": "Hook  erweitern", "status": "completed", "activeForm": "x"},
+         {"content": "Regeln " + "y" * 200, "status": "in_progress"}, {"content": "Tests", "status": "pending"}]
+run(event=tool("PreToolUse", "todo1", sid="s3r", tool_name="TodoWrite", tool_input={"todos": todos}))
+steps = state()["s3r"]["steps"]
+check("Schrittliste: Anzahl, erledigte, Titel des laufenden (gekürzt)", (steps["total"], steps["done"]) == (3, 1)
+      and steps["title"].startswith("Regeln") and len(steps["title"]) <= 80 and set(steps) == {"total", "done", "title"}, f"{steps}")
+run(event=tool("PreToolUse", "todo2", sid="s3r", tool_name="update_plan", tool_input={
+    "plan": [{"step": "eins", "status": "completed"}, {"step": "zwei", "status": "pending"}, {"step": "weg", "status": "cancelled"}]}))
+check("Schrittliste: auch als plan, nichts läuft: der nächste offene", state()["s3r"]["steps"] == {"total": 2, "done": 1, "title": "zwei"})
+run(event=tool("PreToolUse", "todo3", sid="s3r", tool_name="TodoWrite", agent_id="a1", agent_type="Explore",
+               tool_input={"todos": [{"content": "sub", "status": "pending"}]}))
+run(event=tool("PreToolUse", "todo4", sid="s3r", tool_name="ExitPlanModeX", tool_input={"plan": "# nur Text", "todos": "nein"}))
+check("Schrittliste: nicht die eines Subagents, kein Text als Liste", state()["s3r"]["steps"]["total"] == 2)
+run(event={"session_id": "s3r", "cwd": "/x/proj", "hook_event_name": "UserPromptSubmit", "prompt": "weiter"})
+check("Schrittliste: bleibt über die nächste Eingabe, solange etwas offen ist", state()["s3r"]["steps"]["done"] == 1)
+run(event=tool("PreToolUse", "todo5", sid="s3r", tool_name="TodoWrite", tool_input={"todos": [{"content": "a", "status": "completed"}]}))
+run(event={"session_id": "s3r", "cwd": "/x/proj", "hook_event_name": "UserPromptSubmit", "prompt": "neu"})
+check("Schrittliste: alles erledigt, die neue Aufgabe beginnt ohne", "steps" not in state()["s3r"])
+
+repo = os.path.join(RT, "repo")
+os.makedirs(os.path.join(repo, ".git", "worktrees", "karte-1"))
+os.makedirs(os.path.join(repo, "shell"))
+with open(os.path.join(repo, ".git", "HEAD"), "w") as f:
+    f.write("ref: refs/heads/main\n")
+wt = os.path.join(RT, "wt", "karte-1")
+os.makedirs(os.path.join(wt, "tests"))
+with open(os.path.join(wt, ".git"), "w") as f:
+    f.write(f"gitdir: {repo}/.git/worktrees/karte-1\n")
+with open(os.path.join(repo, ".git", "worktrees", "karte-1", "HEAD"), "w") as f:
+    f.write("ref: refs/heads/karte-1-zweig\n")
+sub = os.path.join(RT, "wt", "modul")
+os.makedirs(sub)
+with open(os.path.join(sub, ".git"), "w") as f:
+    f.write("gitdir: ../../repo/.git/modules/modul\n")
+os.makedirs(os.path.join(repo, ".git", "modules", "modul"))
+
+
+def place(cwd, sid):
+    run(event={"session_id": sid, "cwd": cwd, "hook_event_name": "SessionStart"})
+    r = state()[sid]
+    return r.get("root"), r.get("worktree"), r.get("checkout"), r.get("branch")
+
+
+check("Projekt: Hauptcheckout, auch aus einem Unterordner", place(os.path.join(repo, "shell"), "p1") == (repo, False, "repo", "main"))
+check("Projekt: Worktree gehört zum Hauptcheckout", place(os.path.join(wt, "tests"), "p2") == (repo, True, "karte-1", "karte-1-zweig"))
+check("Projekt: Submodul ist ein eigenes", place(sub, "p3") == (sub, False, "modul", ""), f"{place(sub, 'p3')}")
+lone = os.path.join(RT, "ohne-git")
+os.makedirs(lone)
+check("Projekt: ohne Repository der Ordner", place(lone, "p4") == (lone, False, "ohne-git", ""))
+check("Projekt: ein Ordner, den es nicht gibt, bricht nichts", place("/gibt/es/nicht", "p5") == ("/gibt/es/nicht", False, "nicht", ""))
+with open(os.path.join(repo, ".git", "HEAD"), "w") as f:
+    f.write("ref: refs/heads/anders\n")
+run(event=tool("PreToolUse", "b1", sid="p1") | {"cwd": os.path.join(repo, "shell")})
+check("Projekt: einmal je Sitzung und Ordner", state()["p1"]["branch"] == "main")
+run(event={"session_id": "p1", "cwd": os.path.join(repo, "shell"), "hook_event_name": "UserPromptSubmit", "prompt": "x"})
+check("Projekt: der Zweig mit jeder Eingabe neu", state()["p1"]["branch"] == "anders")
 
 # 11b. Async overtaking: a Stop that arrives after the next prompt started leaves the new round
 #      alone (since lies after the Stop's start); a compaction mid-round keeps it working.

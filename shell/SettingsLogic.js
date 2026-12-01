@@ -181,10 +181,10 @@ function kumaAddress(text) {
 }
 
 // The line under the Kuma field for Settings.kumaCheck ("off", "invalid",
-// "checking", "ok", "unreachable"): { text, error }.
+// "checking", "ok", "unreachable", "insecure"): { text, error }.
 function kumaNote(check, lang) {
-  var key = ["invalid", "checking", "ok", "unreachable"].indexOf(check) !== -1 ? check : "off"
-  return { text: Strings.tl(lang, "settings.kuma." + key), error: key === "invalid" || key === "unreachable" }
+  var key = ["invalid", "checking", "ok", "unreachable", "insecure"].indexOf(check) !== -1 ? check : "off"
+  return { text: Strings.tl(lang, "settings.kuma." + key), error: ["invalid", "unreachable", "insecure"].indexOf(key) !== -1 }
 }
 
 // The agents (or git clones) switched off: { name: false }, nothing else (on is the default).
@@ -223,14 +223,15 @@ function withGitRepo(settings, path, on) {
 // folder without a leading dot ("oh-my-zsh"); state is "dirty", "detached" or
 // "build" (#225, "settings.git.STATE"), "" for nothing to say or switched off.
 // "config": a clone with its own git settings, never watched (#228), so no
-// switch (watched false) and always its line (#232).
-var gitStates = ["dirty", "detached", "build", "config"]
+// switch (watched false) and always its line (#232). "self": oh-my-zsh
+// while its own update is on, the same way (#410).
+var gitStates = ["dirty", "detached", "build", "config", "self"]
 
 function gitRows(listText, settings) {
   var off = settings && settings.gitRepos || {}
   return String(listText || "").split("\n").filter(function(l) { return l.trim() !== "" }).map(function(l) {
     var p = l.split("\t")[0], parts = p.replace(/\/+$/, "").split("/")
-    var state = oneOf(gitStates, l.split("\t")[1], ""), watched = state !== "config", on = watched && off[p] !== false
+    var state = oneOf(gitStates, l.split("\t")[1], ""), watched = state !== "config" && state !== "self", on = watched && off[p] !== false
     return { path: p, name: parts[parts.length - 1].replace(/^\.+/, "") || p, on: on,
              state: on || !watched ? state : "", watched: watched }
   })

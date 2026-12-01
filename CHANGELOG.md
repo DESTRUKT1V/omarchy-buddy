@@ -3,6 +3,64 @@
 Versions follow [Semantic Versioning](https://semver.org); the version lives in
 `manifest.json`.
 
+## 1.5.0 – 2026-12-01
+
+New since 1.4.1: a shorter news list, one card for several agent requests,
+an agents overview you can follow, a quieter update item and a security fix
+for Uptime Kuma with a login.
+
+- **Security: Uptime Kuma with a login only over https** (#436): if you set
+  `feed.kuma_auth` and your status page address (`feed.kuma`) starts
+  with `http://`, the buddy sent the login token (`Authorization: Bearer`)
+  to it unencrypted. Now the status page must be https like `token_url`
+  (or 127.0.0.1, localhost, ::1); otherwise no token is fetched and nothing
+  is sent, and settings → Sources and a news item say so. Without
+  `kuma_auth` http still works. If you were affected, change the address to
+  https. The token that travelled expires by itself; the client secret went
+  only to `token_url`, which had to be https already.
+- **News show only today** (#397): the list shows today's items (five, the
+  rest behind "N more today"). The last 7 days are behind "Show older news",
+  one line per day; with something unread there the button says "Show older
+  news, 1 new" and that day is unfolded after the click. Items older than
+  7 days are removed from `news.json`.
+- **Several agent requests are one card** (#398, #399): the heading says
+  which one you see ("Request 2 of 3"), with a chip per waiting request
+  (project, branch or worktree, agent; answered ones struck through, a click
+  goes there). The card names who asks (agent, main session or subagent,
+  working or waiting since when, how full its context is), its task (your
+  last prompt) and its last step. After your answer it confirms briefly
+  ("Allowed") and the next request slides in. Arrows, chips and a sideways
+  swipe page without answering. The big view's "For you" shows the same
+  card instead of a stack; "To the window" is on the card.
+- **"End …" on the request card** (#399): a waiting session without a
+  window can be ended from its card; it asks first.
+- **Agents overview by project** (#403): the session list is grouped by
+  project (a repository's main checkout and its worktrees, these indented),
+  with a heading such as "companion, 3 agents, 2 working". A working session
+  is marked and says its task, what it does right now and its subagents
+  with their steps; a resting one is one grey line ("done for 12 min"). A
+  click on a row unfolds its last five steps; the arrow beside "×" jumps to
+  its terminal. "Step 3 of 5: …" only shows for an agent that sends a list
+  of steps as a tool event (`todos` or `plan` entries with a status); the
+  current Claude Code and Codex did not do that when we tested.
+- **The hook keeps more per session** (#403): project, list of steps and
+  the last steps in `state.json` (until your next prompt), and it listens to
+  the new event `SubagentStop`. An update does not change your agents' hook
+  files: run `omarchy-buddy-setup` once more to add the event (new installs
+  have it), then start your sessions anew.
+- **oh-my-zsh is left to itself while it looks for its own updates** (#410): with
+  oh-my-zsh's own update on (`zstyle ':omz:update' mode auto`, `reminder`,
+  `prompt`, or nothing set) `~/.oh-my-zsh` is no longer counted; settings →
+  Sources says so ("Not counted: oh-my-zsh looks for its own updates"). With
+  it off (`mode disabled`, or the old `DISABLE_AUTO_UPDATE=true`) the buddy
+  counts it as before. Read from `~/.zshrc` only, nothing is run. Its custom
+  plugins and themes are still watched.
+- **The morning greeting no longer names the updates** (#410): they have their own
+  item. With nothing pending it still says "System up to date".
+- **A new count only changes the update item's title** (#410): no new pop-up, and a
+  read item stays read. It comes up as new only when you had read it (or it
+  was gone) and a day has passed since it last came up.
+
 ## 1.4.1 – 2026-11-20
 
 New since 1.4.0: news that say when something happened, and less routine

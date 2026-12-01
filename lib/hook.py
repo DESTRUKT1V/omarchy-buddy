@@ -14,7 +14,8 @@
 # request: AskUserQuestion (kind "question": the island sends the answers,
 # the hook hands them to the tool as updatedInput.answers) and ExitPlanMode
 # (kind "plan": approve in auto or default mode, or send it back with
-# feedback). PreToolUse/PostToolUse keep the list of running tools.
+# feedback). PreToolUse/PostToolUse keep the list of running tools and the
+# step each agent finished last.
 #
 # Subagents share their session's id and can ask at the same time, so every
 # waiting hook lists its own request under the session (id, pid, deadline) and
@@ -71,6 +72,7 @@ FULL_MAX = 4000  # characters of the full command shown when expanded
 PLAN_MAX = 20000
 DIFF_MAX = 30000  # characters of old and new text of a file change, all edits together
 RUNNING_MAX = 6
+TRAIL_MAX = 8  # the steps a session finished last, for the island's overview (#403)
 PARENT = os.getppid()  # the agent's shell; a hook that goes on in the background loses it
 REQUEST_ID = re.compile(r"^[0-9]+-[0-9]+$")
 DONE_MIN_SECONDS = 20  # shorter runs finish while the user is still looking
@@ -229,6 +231,72 @@ def shorten(text, n):
         return text
     cut = text[:n - 1]
     return (cut.rsplit(" ", 1)[0] if " " in cut else cut).rstrip(" ,.;:") + "…"
+
+
+def place_of(cwd):
+    """Where a session works (#403): the repository's main checkout ("root":
+    the island groups sessions by it), whether cwd is in one of its worktrees,
+    that checkout's folder name and its branch. Read from the files git keeps,
+    without starting git: .git is a folder in the main checkout and a file
+    "gitdir: …/.git/worktrees/NAME" in a worktree. Outside of a repository
+    the folder itself."""
+    place = {"root": cwd, "worktree": False, "checkout": os.path.basename(cwd.rstrip("/")), "branch": ""}
+    folder = cwd
+    for _ in range(12):  # (far enough for any checkout; never a long walk)
+        git = os.path.join(folder, ".git")
+        try:
+            if os.path.isdir(git):
+                gitdir = git
+            elif os.path.isfile(git):
+                with open(git, errors="replace") as f:
+                    line = f.read(1024).strip()
+                if not line.startswith("gitdir:"):
+                    break
+                gitdir = os.path.normpath(os.path.join(folder, line[7:].strip()))
+            else:
+                parent = os.path.dirname(folder)
+                if parent == folder:
+                    break
+                folder = parent
+                continue
+            common, linked, _ = gitdir.rpartition("/worktrees/")  # (a bare repository's worktrees: REPO.git/worktrees/NAME)
+            main = common[:-5] if common.endswith("/.git") else common
+            place.update(root=main if linked else folder, worktree=bool(linked), checkout=os.path.basename(folder))
+            with open(os.path.join(gitdir, "HEAD"), errors="replace") as f:
+                head = f.read(300).strip()
+            if head.startswith("ref: refs/heads/"):
+                place["branch"] = head[16:][:80]
+        except OSError:
+            pass
+        break
+    return place
+
+
+def step_list(tool_input):
+    """The list of steps an agent keeps for itself, whatever its tool is
+    called (Claude Code's TodoWrite, Gemini's write_todos, opencode's
+    todowrite, Codex's update_plan …): a list "todos" or "plan" of entries
+    with a status. Kept are only how many there are, how many are done and
+    the title of the one in progress (else the next one); None for any
+    other tool."""
+    tool_input = tool_input if isinstance(tool_input, dict) else {}
+    steps = tool_input.get("todos")
+    if not isinstance(steps, list):
+        steps = tool_input.get("plan")
+    steps = [x for x in steps if isinstance(x, dict) and isinstance(x.get("status"), str)] if isinstance(steps, list) else []
+    steps = [x for x in steps if x["status"] != "cancelled"][:200]
+    if not steps:
+        return None
+
+    def title(x):
+        for key in ("content", "step", "description", "title", "subject"):
+            if isinstance(x.get(key), str) and x[key].strip():
+                return shorten(" ".join(x[key].split()), 80)
+        return ""
+    current = next((x for x in steps if x["status"] == "in_progress"), None) \
+        or next((x for x in steps if x["status"] != "completed"), None)
+    return {"total": len(steps), "done": sum(1 for x in steps if x["status"] == "completed"),
+            "title": title(current) if current else ""}
 
 
 def summarize(tool, tool_input):
@@ -826,9 +894,15 @@ def handle_event(event, agent="claude"):
     # every other hook waits for. (os.replace: a read without it is whole.)
     try:
         with open(STATE) as f:
-            look_up(json.load(f).get(session_id) or {})
+            before = json.load(f).get(session_id) or {}
+        look_up(before)
     except (OSError, ValueError, AttributeError):
+        before = {}
         look_up({})
+    # Where it works, once per session and folder (#403); the branch again with every prompt.
+    cwd = event.get("cwd")
+    place = place_of(cwd) if isinstance(cwd, str) and cwd and (
+        name == "UserPromptSubmit" or not isinstance(before, dict) or before.get("cwd") != cwd or "root" not in before) else {}
 
     def update(sessions, **fields):
         record = sessions.get(session_id) or {}
@@ -844,6 +918,7 @@ def handle_event(event, agent="claude"):
                           orca_terminal=env.get("ORCA_TERMINAL_HANDLE", ""),
                           orca_worktree=env.get("ORCA_WORKTREE_ID", ""))
         record["agent"] = agent
+        record.update(place)
         if fields.pop("start", False) or (fields.get("state") == "working" and not record.get("since")):
             record["since"] = now
         record.update(cwd=event.get("cwd", record.get("cwd", "")), updated=now, **fields)
@@ -859,19 +934,28 @@ def handle_event(event, agent="claude"):
             # get here first, and that round goes on too.
             keep = record is not None and (not fresh or (agent == "codex" and record.get("since")))
             update(sessions, **({} if keep else {"state": "idle", "detail": "", "running": []}))
+            if not keep:
+                sessions[session_id].pop("steps", None)
         locked_update(start)
     elif name == "UserPromptSubmit":
         prompt = shorten(" ".join(str(event.get("prompt", "")).split()), 120)
         # Harness messages (<task-notification> …) are not what the user asked for.
         extra = {"prompt": prompt} if prompt and not prompt.startswith("<") else {}
-        locked_update(lambda s: update(s, state="working", start=True, detail="", error=False,
-                                       error_text="", running=[], **extra))
+
+        def prompted(sessions):
+            update(sessions, state="working", start=True, detail="", error=False,
+                   error_text="", running=[], last=[], trail=[], **extra)
+            steps = sessions[session_id].get("steps") or {}
+            if steps.get("done", 0) >= steps.get("total", 0):  # all done: the new task starts without a list
+                sessions[session_id].pop("steps", None)
+        locked_update(prompted)
     elif name in ("PreToolUse", "Invocation"):
         def begin(sessions):
             # Agents without a prompt event: the first sign of work starts the round.
             if name == "Invocation" or OTHER_AGENTS.get(agent, {}).get("no_prompt"):
                 if (sessions.get(session_id) or {}).get("state") in (None, "idle", "done", "interrupted"):
-                    update(sessions, state="working", start=True, detail="", error=False, error_text="", running=[])
+                    update(sessions, state="working", start=True, detail="", error=False, error_text="", running=[],
+                           last=[], trail=[])
             if name == "PreToolUse":
                 tool_started(sessions, event, update)
         locked_update(begin)
@@ -891,6 +975,16 @@ def handle_event(event, agent="claude"):
         locked_update(stop)
         if not newer:
             report_done(session_id, text if error else "")
+    elif name == "SubagentStop":  # its steps leave the overview's "Subagents" line (#403)
+        gone = str(event.get("agent_id") or "")
+
+        def left(sessions):
+            record = sessions.get(session_id)
+            if record is None or not gone:
+                return
+            for key in ("running", "last"):
+                record[key] = [x for x in record.get(key) or [] if x.get("aid") != gone]
+        locked_update(left)
     elif name == "Interrupt":  # Codex: the user pressed Escape; the next prompt goes on
         locked_update(lambda s: update(s, state="interrupted", detail="", running=[]))
     elif name == "Answered":  # Crush: the user answered in the terminal
@@ -943,11 +1037,14 @@ def tool_started(sessions, event, update):
         return
     entry = {"id": tool_id, "tool": tool, "detail": summarize(tool, event.get("tool_input")),
              "at": time.time(), "agent": event.get("agent_type") or ("Subagent" if event.get("agent_id") else "")}
+    if event.get("agent_id"):  # two subagents of one kind are two (#403)
+        entry["aid"] = str(event["agent_id"])
     timeout = tool_timeout(event.get("tool_input"))
     if timeout:
         entry["timeout"] = timeout
     running = [r for r in record.get("running") or [] if r.get("id") != tool_id] + [entry]
-    update(sessions, running=running[-RUNNING_MAX:])
+    steps = None if event.get("agent_id") else step_list(event.get("tool_input"))
+    update(sessions, running=running[-RUNNING_MAX:], **({"steps": steps} if steps else {}))
 
 
 def tool_timeout(tool_input):
@@ -968,6 +1065,18 @@ def tool_ended(sessions, event, update):
     record = sessions.get(event["session_id"]) or {}
     running = record.get("running") or []
     fields = {"running": [r for r in running if r.get("id") != tool_id]}
+    done = next((r for r in running if r.get("id") == tool_id), None)
+    if done:  # the step each agent of the session finished last (the island's "zuletzt: …", #398)
+        step = {"tool": str(done.get("tool") or ""), "detail": shorten(str(done.get("detail") or ""), 120),
+                "agent": str(done.get("agent") or "")}
+        if done.get("aid"):
+            step["aid"] = str(done["aid"])
+        # … and the session's last few steps, for the overview's row when unfolded (#403)
+        fields["trail"] = ((record.get("trail") or []) + [dict(step)])[-TRAIL_MAX:]
+        step["at"] = time.time()
+        same = (step["agent"], step.get("aid"))
+        fields["last"] = ([x for x in record.get("last") or [] if (x.get("agent"), x.get("aid")) != same]
+                          + [step])[-RUNNING_MAX:]
     if tool_id and not any(r.get("id") == tool_id for r in running):
         fields["ended"] = ((record.get("ended") or []) + [tool_id])[-20:]
     if record.get("state") in ("done", "idle", "interrupted"):

@@ -4,11 +4,12 @@
 # (Probe.qml, target "omarchy-buddy.test") and checks Omarchy's
 # "notifications" IPC, omarchy-notification-wait, Claude requests through
 # the real hook (a Codex one too, long questions, a long plan, a cut command, a diff, a queue, a
-# question while its terminal has the focus, also
+# question while its terminal has the focus, the overview under "Agents" (#403: project, step, unfolding), also
 # in English at the largest zoom: every button inside the window or
 # reachable by scrolling, ProbeLogic.layout), a finished agent run (a pop-up,
 # no news item, #173), a pop-up with many buttons,
-# the history (unfolding, "alle löschen" and undo), the settings page with
+# the app icon and the letter circle (#281, #282), a brief pop-up (#368), "alle erledigt" (#283),
+# the history (unfolding, "alle löschen" and undo), the older news (#397, #373), the settings page with
 # invalid values, the player window (tests/fake-player, Spotify's +
 # through tests/fake-hyprctl), Omarchy 4.5's
 # act, keyboard, invokeAction, count and omarchy-actions buttons, O-Morchy's
@@ -56,7 +57,9 @@ SAY = os.path.join(HOME, ".local/bin/omarchy-buddy-say")
 SHELL_JSON = os.path.join(HOME, ".config/omarchy/shell.json")
 STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local/state"), "omarchy-buddy")
 SAVED = ("notifications.json", "popups.json", "news.json")
-QS_RUN = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "quickshell")
+RUN = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+QS_RUN = os.path.join(RUN, "quickshell")
+RUN_DIR = os.path.join(RUN, "omarchy-buddy")  # the hook's state.json, the status line's usage.json
 BUS_NAME = "org.freedesktop.Notifications"
 BUS_PATH = "/org/freedesktop/Notifications"
 
@@ -162,11 +165,11 @@ def pump(seconds):
         time.sleep(0.05)
 
 
-def notify(summary, body="", urgency=1, actions=(), hints=None):
+def notify(summary, body="", urgency=1, actions=(), hints=None, expire=-1):
     h = {"urgency": GLib.Variant("y", urgency)}
     for k, v in (hints or {}).items():
         h[k] = GLib.Variant("s", v)
-    args = GLib.Variant("(susssasa{sv}i)", (TEST_APP, 0, "", summary, body, list(actions), h, -1))
+    args = GLib.Variant("(susssasa{sv}i)", (TEST_APP, 0, "", summary, body, list(actions), h, expire))
     res = bus.call_sync(BUS_NAME, BUS_PATH, BUS_NAME, "Notify", args, GLib.VariantType("(u)"),
                         Gio.DBusCallFlags.NONE, 5000, None)
     return res.unpack()[0]
@@ -233,6 +236,73 @@ def got_signal(name, nid, value, timeout=3.0):
         if any(n == name and a[0] == nid and a[1] == value for n, a in signals):
             return True
     return False
+
+
+def shows(*texts, wait=3.0):
+    """Does the island show one of these texts (German, English)? Waits for it."""
+    end = time.monotonic() + wait
+    while True:
+        if any(ipc("omarchy-buddy.test", "shows", t) == "true" for t in texts):
+            return True
+        if time.monotonic() >= end:
+            return False
+        pump(0.2)
+
+
+def patch_session(sid, **fields):
+    """Fields of a test session in the hook's state.json, under its lock."""
+    with open(os.path.join(RUN_DIR, "lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with open(os.path.join(RUN_DIR, "state.json")) as f:
+            data = json.load(f)
+        data[sid].update(fields)
+        with open(os.path.join(RUN_DIR, "state.json.tmp"), "w") as f:
+            json.dump(data, f)
+        os.replace(os.path.join(RUN_DIR, "state.json.tmp"), os.path.join(RUN_DIR, "state.json"))
+
+
+def set_usage(sid, context):
+    """A test session's context fill in usage.json, as omarchy-buddy-statusline
+    writes it (under its lock); None takes it out again."""
+    path = os.path.join(RUN_DIR, "usage.json")
+    with buddy.private_open(os.path.join(RUN_DIR, "usage.lock")) as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            with open(path) as f:
+                usage = json.load(f)
+        except (OSError, ValueError):
+            usage = {}
+        if not isinstance(usage, dict) or (context is None and sid not in (usage.get("sessions") or {})):
+            return
+        sessions = dict(usage.get("sessions") or {})
+        sessions.pop(sid, None)
+        if context is not None:
+            sessions[sid] = {"context": context, "updated": time.time()}
+        buddy.save_json(path, dict(usage, sessions=sessions))
+
+
+def desktop_with_icon():
+    """The id of an installed .desktop whose Icon= is another name than its
+    id and lies in the hicolor theme, while the id itself is no icon: only
+    Quickshell's DesktopEntries leads to that picture (#281). None without one."""
+    apps, icons = "/usr/share/applications", "/usr/share/icons/hicolor"
+    themed = set()
+    for _dir, _sub, files in os.walk(icons):
+        themed.update(os.path.splitext(f)[0] for f in files)
+    for name in sorted(os.listdir(apps)) if os.path.isdir(apps) else []:
+        if not name.endswith(".desktop"):
+            continue
+        try:
+            with open(os.path.join(apps, name), errors="replace") as f:
+                main = f.read().split("\n[", 1)[0].splitlines()  # [Desktop Entry] only, not its actions
+        except OSError:
+            continue
+        keys = dict(l.split("=", 1) for l in main if "=" in l)
+        entry, icon = name[:-len(".desktop")], keys.get("Icon", "")
+        if icon in themed and entry not in themed and entry.lower() not in themed \
+                and "true" not in (keys.get("NoDisplay"), keys.get("Hidden")):
+            return entry
+    return None
 
 
 def clear_screen():
@@ -381,9 +451,30 @@ def check_popups(run):
     s, ok = wait_for(lambda s: toast_title(s) == t)
     check("normal: Pop-up", ok, f"Pop-up: {toast_title(s)!r}")
     check("normal: im Verlauf", find_note(s, t) is not None)
+    s, ok = wait_for(lambda s: toast_title(s) == t and not s["toast"]["icon"] and s["initial"] == "B", 2)
+    check("ohne App-Icon: Buchstaben-Kreis im Pop-up (#282)", ok, f"Pop-up {s.get('toast')}, Buchstabe {s.get('initial')!r}")
     r = omarchy("dismissOne")
     s, ok = wait_for(lambda s: toast_title(s) != t, 2)
     check("IPC dismissOne", r == "ok" and ok, f"Antwort {r!r}, Pop-up {toast_title(s)!r}")
+
+    name, entry = "App-Icon über die .desktop-Datei (#281)", desktop_with_icon()
+    if not entry:
+        report(name, "übersprungen", "kein .desktop in /usr/share/applications mit eigenem Icon-Namen im hicolor-Thema")
+    else:
+        t = f"Icon {run}"
+        notify(t, entry, hints={"desktop-entry": entry})
+        s, ok = wait_for(lambda s: toast_title(s) == t and s["toast"]["icon"] and s["initial"] == "")
+        check(name, ok, f"{entry}: Pop-up {s.get('toast')}, Buchstabe {s.get('initial')!r}")
+        omarchy("dismissOne")
+        wait_for(lambda s: toast_title(s) != t, 2)
+
+    t = f"Kurz {run}"
+    notify(t, "nur Pop-up", expire=1500)
+    s, ok = wait_for(lambda s: toast_title(s) == t)
+    check("Kurz-Meldung: Pop-up (#368)", ok, f"Pop-up: {toast_title(s)!r}")
+    omarchy("dismissOne")
+    s, gone = wait_for(lambda s: toast_title(s) != t, 2)
+    check("Kurz-Meldung: nicht im Verlauf (#368)", ok and gone and find_note(s, t) is None, f"Eintrag {find_note(s, t)}")
 
     for kind, category in (("chat", "im.received"), ("mail", "email.arrived")):
         t = f"Nachricht {kind} {run}"
@@ -787,35 +878,137 @@ def check_diff(run):
 
 
 def check_queue(run):
-    """Three sessions ask at once: paging, each answered in turn."""
+    """Three sessions ask at once (#398): one card with a header that counts
+    progress and a chip per request, paging by arrow and chip, the same card
+    in the open view, each answered in turn."""
     sids = [f"buddy-test-{run}-w{i}" for i in range(3)]
-    waiting = [ask(sid, "Bash", {"command": f"echo Warteschlange {i}", "description": "Warteschlange"})
-               for i, sid in enumerate(sids)]
+    waiting = []
+    for i, sid in enumerate(sids):  # a folder each: the chips are named after it
+        waiting.append(hook({"session_id": sid, "cwd": f"/tmp/{sid}", "hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                             "tool_input": {"command": f"echo Warteschlange {i}", "description": "Warteschlange"}}, background=True))
+        time.sleep(0.3)
     try:
-        s, ok = wait_for(lambda s: s["asks"] >= 3, 8)
+        s, ok = wait_for(lambda s: s["asks"] >= 3 and len(s["stack"]["chips"]) == 3, 8)
         check("Warteschlange: drei Rückfragen", ok, f"{s.get('asks')} Rückfragen")
-        need = ["Vorherige Anfrage", "Nächste Anfrage", "Erlauben"]
+        stack = s.get("stack") or {}
+        check("Warteschlange: Kopfzeile zählt, eine Marke je Rückfrage, eine davon gezeigt",
+              re.search(r" 1 (von|of) 3$", stack.get("header", "")) and sorted(c["label"] for c in stack["chips"]) == sids
+              and [c["current"] for c in stack["chips"]].count(True) == 1 and not any(c["done"] for c in stack["chips"]), f"Stapel {stack}")
+        need = ["Vorherige Rückfrage", "Nächste Rückfrage", "Erlauben"]
         check_reach("Warteschlange: Blättern und Knöpfe erreichbar", layout(need), need)
         first = (state() or {}).get("ask", {}).get("session")
-        click("view", "Nächste Anfrage")
-        s, ok = wait_for(lambda s: s["ask"]["session"] != first, 2)
-        check("Warteschlange: Nächste Anfrage blättert weiter", ok)
+        click("view", "Nächste Rückfrage", "Next request")
+        s, ok = wait_for(lambda s: s["ask"]["session"] != first and not s["stack"]["busy"], 2)
+        check("Warteschlange: Nächste Rückfrage blättert weiter, Kopfzeile und gezeigte Marke sagen „2 von 3“ (#399)",
+              ok and re.search(r" 2 (von|of) 3$", s["stack"]["header"]) and [c["current"] for c in s["stack"]["chips"]] == [False, True, False],
+              f"Stapel {s.get('stack')}")
+        click("view", first)
+        s, ok = wait_for(lambda s: s["ask"]["session"] == first and not s["stack"]["busy"], 2)
+        check("Warteschlange: Klick auf eine Marke springt zu ihrer Rückfrage", ok, f"gezeigt {s.get('ask')}")
+        r = probe("testSwipe", "next")
+        s, ok = wait_for(lambda s: s["ask"]["session"] != first and not s["stack"]["busy"], 2)
+        pump(0.5)  # one swipe is one page: the next counts after a pause (SessionLogic.swipeRest)
+        back = probe("testSwipe", "back")
+        s, ok2 = wait_for(lambda s: s["ask"]["session"] == first and not s["stack"]["busy"], 2)
+        check("Warteschlange: Wischen blättert weiter und zurück (#398)", r == back == "ok" and ok and ok2,
+              f"Antworten {r!r}, {back!r}, gezeigt {s.get('ask')}")
+        # #399: a session without a window (the hook under systemd-run found none) that has a process can be
+        # ended from its card. The process is this test: --end would refuse it (no agent), and nothing confirms.
+        patch_session(first, pid=os.getpid())
+        set_usage(first, 42)
+        check("Karte: Füllstand in der Kontextzeile (#399)", shows("Kontext 42 %", "Context 42%"))
+        asked = click(first, "Beenden …", "End …")
+        lay = layout(["Abbrechen"]) if asked else layout()
+        check("Karte ohne Fenster: „Beenden …“ fragt erst nach (#399)",
+              asked and ({"Beenden", "Abbrechen"} <= set(names(lay)) or {"End", "Cancel"} <= set(names(lay)))
+              and "Erlauben" not in names(lay), f"Knöpfe {names(lay)}")
+        click(first, "Abbrechen", "Cancel")
+        lay = layout(["Erlauben"])
+        check("Karte ohne Fenster: „Abbrechen“ schließt die Nachfrage (#399)",
+              ("Beenden …" in names(lay) or "End …" in names(lay)) and "Beenden" not in names(lay) and "End" not in names(lay),
+              f"Knöpfe {names(lay)}")
+        view(True)
+        lay = layout(["Erlauben"])
+        check("Warteschlange: große Ansicht zeigt dieselbe Rückfrage auf einer Karte",
+              (state() or {}).get("ask", {}).get("session") == first and names(lay).count("Erlauben") + names(lay).count("Allow") == 1,
+              f"Knöpfe {names(lay)}")
+        check("Warteschlange: große Ansicht ohne Zeilen der wartenden Sitzungen (#399)", [names(lay).count(sid) for sid in sids] == [1, 1, 1],  # the chip only
+              f"Namen {[n for n in names(lay) if n in sids]}")
+        view(False)
         answered = 0
-        for _ in sids:
+        for n in range(3):
             current = (state() or {}).get("ask") or {}
-            if not current.get("session", "").startswith(f"buddy-test-{run}-w") or not click(current["session"], "Erlauben"):
+            if not current.get("session", "").startswith(f"buddy-test-{run}-w") or not click(current["session"], "Erlauben", "Allow"):
                 break
             answered += 1
-            wait_for(lambda s: not s["ask"] or s["ask"]["request"] != current["request"], 3)
+            s, ok = wait_for(lambda s: (not s["ask"] or s["ask"]["request"] != current["request"]) and not s["stack"]["busy"], 3)
+            if n == 0:
+                chips = s["stack"]["chips"]
+                check("Warteschlange: nach der Antwort „2 von 3“, ihre Marke erledigt, die nächste gezeigt",
+                      ok and re.search(r" 2 (von|of) 3$", s["stack"]["header"])
+                      and [c["done"] for c in chips if c["label"] == current["session"]] == [True]
+                      and [c["current"] for c in chips].count(True) == 1, f"Stapel {s.get('stack')}")
         results = [hook_answer(w) or {} for w in waiting]
         check("Warteschlange: jede Antwort kommt bei ihrer Sitzung an",
               answered == 3 and all(r.get("behavior") == "allow" for r in results), f"{answered} beantwortet, {results}")
+        s, ok = wait_for(lambda s: not s["stack"]["chips"] and s["stack"]["header"] == "", 3)
+        check("Warteschlange: alles beantwortet, der Stapel beginnt neu", ok, f"Stapel {s.get('stack')}")
     finally:
         for sid in sids:
+            set_usage(sid, None)
             end_session(sid)
         for w in waiting:
             if w.poll() is None:
                 w.kill()
+
+
+def check_overview(run):
+    """The overview under "Agents" (#403): two sessions of one repository (its main
+    checkout and a worktree, found by the real hook from .git) under one heading,
+    the worktree's row with the agent's own step, a click unfolds its last steps."""
+    box = tempfile.mkdtemp(prefix="buddy-test-")
+    repo, tree = os.path.join(box, f"projekt-{run}"), os.path.join(box, "baeume", f"karte-{run}")
+    os.makedirs(os.path.join(repo, ".git", "worktrees", "karte"))
+    os.makedirs(tree)
+    for path, text in ((os.path.join(repo, ".git", "HEAD"), "ref: refs/heads/main\n"),
+                       (os.path.join(repo, ".git", "worktrees", "karte", "HEAD"), "ref: refs/heads/karte\n"),
+                       (os.path.join(tree, ".git"), f"gitdir: {repo}/.git/worktrees/karte\n")):
+        with open(path, "w") as f:
+            f.write(text)
+    main, sub = f"buddy-test-{run}-u0", f"buddy-test-{run}-u1"
+
+    def rows(s):
+        return (s.get("agents") or {}).get("rows") or []
+
+    def row(s, sid):
+        return next(r for r in rows(s) if r.get("id") == sid)
+    try:
+        for sid, cwd in ((main, repo), (sub, tree)):
+            hook({"session_id": sid, "cwd": cwd, "hook_event_name": "UserPromptSubmit", "prompt": f"Übersicht {run}"})
+        hook({"session_id": sub, "cwd": tree, "hook_event_name": "PreToolUse", "tool_name": "TodoWrite", "tool_use_id": "u1",
+              "tool_input": {"todos": [{"content": "eins", "status": "completed"}, {"content": f"Schritt-{run}", "status": "in_progress"},
+                                       {"content": "drei", "status": "pending"}]}})
+        for name in ("PreToolUse", "PostToolUse"):
+            hook({"session_id": sub, "cwd": tree, "hook_event_name": name, "tool_name": "Bash", "tool_use_id": "u2",
+                  "tool_input": {"command": f"echo Verlauf-{run}"}})
+        s, ok = wait_for(lambda s: row(s, sub)["step"] and row(s, main), 6)
+        head = next((r for r in rows(s) if r.get("project") == f"projekt-{run}"), {})
+        check("Übersicht: ein Projekt aus Hauptcheckout und Worktree", ok and re.match(r"2 (Agents, 2 arbeiten|agents, 2 working)$", head.get("note", ""))
+              and (row(s, main)["name"], row(s, main)["child"]) == ("main", False)
+              and (row(s, sub)["name"], row(s, sub)["child"], row(s, sub)["working"]) == (f"karte-{run}", True, True), f"Zeilen {rows(s)}")
+        check("Übersicht: Schritt-Zeile aus der Liste des Agents", ok and re.match(rf"(Schritt 2 von|Step 2 of) 3: Schritt-{run}$", row(s, sub)["step"]),
+              f"Zeile {row(s, sub) if ok else None}")
+        view(True)
+        check("Übersicht: Zeile klappt auf", click(sub, f"karte-{run}") and wait_for(lambda s: row(s, sub)["open"], 2)[1]
+              and shows(f"$ echo Verlauf-{run}"), f"Zeilen {rows(state() or {})}")
+        view(False)
+        s, ok = wait_for(lambda s: not row(s, sub)["open"], 3)
+        check("Übersicht: aufgeklappt nur, solange die Insel offen ist", ok)
+    finally:
+        view(False)
+        for sid in (main, sub):
+            end_session(sid)
+        shutil.rmtree(box, ignore_errors=True)
 
 
 def check_long_asks(run):
@@ -846,15 +1039,7 @@ def check_in_view(run):
         return
     hook({"session_id": sid, "cwd": "/tmp", "hook_event_name": "SessionStart"})
     # The hook under systemd-run finds no window; give the session this one.
-    run_dir = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "omarchy-buddy")
-    with open(os.path.join(run_dir, "lock"), "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        with open(os.path.join(run_dir, "state.json")) as f:
-            data = json.load(f)
-        data[sid]["window"] = window
-        with open(os.path.join(run_dir, "state.json.tmp"), "w") as f:
-            json.dump(data, f)
-        os.replace(os.path.join(run_dir, "state.json.tmp"), os.path.join(run_dir, "state.json"))
+    patch_session(sid, window=window)
     question = {"question": f"Im Blick {run}: weiter?", "header": "Blick", "multiSelect": False,
                 "options": [{"label": f"Ja, weiter {run}", "description": ""}, {"label": "Nein", "description": ""}]}
     waiting = ask(sid, "AskUserQuestion", {"questions": [question]})
@@ -932,6 +1117,18 @@ def check_for_you(run):
                   f"Mail {ys(lay, pop)}, Kritisch {ys(lay, crit)}, Agents {hides}")
             view(False)
         view(True)
+        block = (state() or {}).get("forYou") or {}
+        if not block.get("testOnly"):
+            # The test IPC never takes the user's own entries out of "Für dich".
+            report("Für dich: „alle erledigt“ und Rückgängig (#283)", "übersprungen", "echte Einträge in „Für dich“")
+        else:
+            click("forYou", "Alles aus „Für dich“ nehmen", "Take everything out of “For you”")
+            s, ok = wait_for(lambda s: s["forYou"]["count"] == 0, 2)
+            check("Für dich: „alle erledigt“ nimmt alles heraus, der Verlauf behält es (#283)",
+                  ok and bool(find_note(s, pop)) and bool(find_note(s, crit)), f"Block {s.get('forYou')}")
+            click("forYou", "Rückgängig", "Undo")
+            s, ok = wait_for(lambda s: s["forYou"]["count"] == block["count"], 2)
+            check("Für dich: Rückgängig bringt alles zurück (#283)", ok, f"Block {s.get('forYou')}, vorher {block}")
         click((find_note(state() or {}, pop) or {}).get("key", ""), f"Aus dem Verlauf löschen: {pop}", f"Remove from history: {pop}")
         s, ok = wait_for(lambda s: not find_note(s, pop))
         check("Für dich: × löscht es aus dem Verlauf (#178)", ok and not ys(layout(), pop), "Mail noch da")
@@ -992,6 +1189,48 @@ def check_bundle(run):
     finally:
         view(False)
         probe("testBundles", "true")
+
+
+def older_row(lay=None):
+    """The row "Zeige ältere Neuigkeiten" in the open view (#397), or None."""
+    return next((i for i in (lay or layout())["items"]
+                 if i["name"].startswith(("Zeige ältere", "Ältere Neuigkeiten", "Show older", "Hide older"))), None)
+
+
+def check_older_news(run):
+    """The older days wait behind their row (#397): a test item from three days ago
+    makes one; a click unfolds them, closing the island folds them again.
+    #373: the item stands under the day it happened on, with that time."""
+    clear_screen()
+    when = int(time.time()) - 3 * 86400
+    subprocess.run([SAY, "--quiet", "--key", f"buddy-test-397-{run}", "--time", str(when),
+                    f"Ältere Neuigkeit {run}"], check=True, capture_output=True)
+    d = time.localtime(when)  # IslandLogic.dayLabel and when, German and English
+    month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[d.tm_mon - 1]
+    days = ("So. Mo. Di. Mi. Do. Fr. Sa.".split()[(d.tm_wday + 1) % 7] + time.strftime(", %d.%m.,", d),
+            "Sun Mon Tue Wed Thu Fri Sat".split()[(d.tm_wday + 1) % 7] + f", {month} {d.tm_mday},")
+    stamps = (time.strftime("%d.%m. %H:%M", d), f"{month} {d.tm_mday} " + time.strftime("%H:%M", d))
+    try:
+        view(True)
+        row = older_row(layout(["Zeige ältere", "Show older"]))
+        check("ältere Neuigkeiten: eine Zeile, zugeklappt", bool(row) and row["name"].endswith(("zugeklappt", "collapsed")), f"Zeile {row}")
+        click("news", "Zeige ältere", "Show older")
+        lay = layout(["Ältere Neuigkeiten", "Hide older"])
+        row = older_row(lay)
+        check("ältere Neuigkeiten: Klick klappt auf", bool(row) and row["name"].endswith(("aufgeklappt", "expanded")), f"Zeile {row}")
+        check_reach("ältere Neuigkeiten: aufgeklappt alles erreichbar", lay)
+        day = next((i["name"] for i in lay["items"] if i["name"].startswith(days)), "")
+        if day.endswith(("zugeklappt", "collapsed")):
+            click("news", day)
+        check("ältere Neuigkeiten: unter dem Tag des Ereignisses, mit dessen Zeit (#373)", bool(day) and shows(*stamps),
+              f"Tageszeile {day!r} (erwartet {days[0]}), Zeit {stamps[0]}")
+        view(False)
+        view(True)
+        row = older_row(layout(["Zeige ältere", "Show older"]))
+        check("ältere Neuigkeiten: nach Schließen und Öffnen wieder zu", bool(row) and row["name"].endswith(("zugeklappt", "collapsed")), f"Zeile {row}")
+    finally:
+        view(False)
+        buddy.unsay(f"buddy-test-397-{run}")
 
 
 def check_history(run, clear_all):
@@ -1306,12 +1545,14 @@ def main():
             check_claude(run)
             check_long_asks(run)
             check_in_view(run)
+            check_overview(run)
             check_done_popup(run)
             check_for_you(run)
             check_feelings(run)
             check_many_actions(run)
             check_omarchy_45(run)
             check_bundle(run)
+            check_older_news(run)
             check_history(run, clear_all=not args.warten)
             check_omarchy_ipc()
             check_emotes()

@@ -35,7 +35,7 @@ test("Test-IPC: Zustand als schlichtes JSON", () => {
     ask: { key: "sid/r1", session: session, request: { id: "r1", tool: "Bash", detail: "rm x" } },
     asks: [1], sessions: [session], news: [{ title: "Update", time: 1 }]
   }, key => key === "0")
-  assert.deepEqual(snap.toast, { title: "Hallo", body: "b", app: "", source: "", key: "k", count: 1, sticky: true, note: true, kind: "" })
+  assert.deepEqual(snap.toast, { title: "Hallo", body: "b", app: "", source: "", key: "k", count: 1, sticky: true, note: true, kind: "", icon: false })
   assert.deepEqual(snap.queue.map(t => [t.title, t.count, t.sticky]), [["4 Neuigkeiten", 4, false]])
   assert.equal(snap.heldBack, 2)
   assert.equal(snap.notes.length, L.noteLimit)
@@ -44,8 +44,21 @@ test("Test-IPC: Zustand als schlichtes JSON", () => {
   assert.deepEqual([snap.notes[0].live, snap.notes[1].live], [true, false])
   assert.deepEqual(snap.ask, { session: "sid", request: "r1", tool: "Bash", detail: "rm x", kind: "", truncated: false, questions: 0 })
   assert.deepEqual([snap.mode, snap.quiet, snap.asks, snap.sessions], ["needs", true, 1, 1])
+  assert.deepEqual(snap.stack, { header: "", busy: false, chips: [] })
+  const paged = L.snapshot({ notes: [], queue: [], heldBack: [], asks: [1, 2], sessions: [], ask: { key: "b", session: session, request: null },
+                             askHeader: "Rückfrage 2 von 3", askBusy: true,
+                             stack: [{ key: "a", label: "web", done: true }, { key: "b", label: "web · Explore", done: false }, { key: "c", label: "app", done: false }] }, () => false)
+  assert.deepEqual(paged.stack, { header: "Rückfrage 2 von 3", busy: true, chips: [
+    { label: "web", done: true, current: false }, { label: "web · Explore", done: false, current: true }, { label: "app", done: false, current: false }] })
   assert.deepEqual([snap.veiled, snap.settingsShown, snap.settings, snap.settingsBroken], [false, true, { zoom: 0 }, false])
   assert.deepEqual(snap.news, ["Update"])
+  assert.deepEqual([snap.initial, snap.forYou], ["", null])
+  const mine = note("m", "Buddy-Test"), real = note("r", "Beeper")
+  const block = (notes, news) => L.snapshot(Object.assign({}, calm(), { notes: notes, sessions: [], initial: "B", toast: { icon: "/x.png" },
+    forYou: { notes: notes.map(n => ({ group: n.group })), news: news } }), () => false)
+  assert.deepEqual([block([mine], []).initial, block([mine], []).toast.icon], ["B", true])
+  assert.deepEqual(block([mine], [{ key: "buddy-test-n", time: 5 }]).forYou, { count: 2, testOnly: true })
+  assert.deepEqual(block([mine, real], []).forYou, { count: 2, testOnly: false }, "echte Meldung in „Für dich“")
   assert.doesNotThrow(() => JSON.stringify(snap))
 })
 
@@ -115,6 +128,8 @@ test("Test-IPC: nur die genannte Testsitzung, nie eine echte", () => {
   assert.equal(L.allows({ kind: "session", id: "echt" }, "echt", ctx([])), false, "echte Sitzung, auch wenn genannt")
   assert.equal(L.allows({ kind: "none" }, "view", ctx([])), false, "Unbekanntes nie")
   assert.equal(L.allows({ kind: "view" }, "view", ctx([])), true)
+  assert.equal(L.allows({ kind: "news" }, "news", ctx([])), true, "Neuigkeiten auf- und zuklappen zeigt nur (#397)")
+  assert.equal(L.allows({ kind: "news" }, "view", ctx([])), false)
   assert.equal(L.allows({ kind: "view" }, "buddy-test-1", ctx([])), false)
   assert.equal(L.allows({ kind: "player" }, "player", ctx([])), false, "Musik des Nutzers")
   assert.equal(L.allows({ kind: "player" }, "player", ctx([], { testPlayer: true })), true)

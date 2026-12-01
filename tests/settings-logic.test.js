@@ -210,6 +210,7 @@ test("Kuma-Adresse prüfen wie der Feed", () => {
   assert.equal(L.kumaAddress(undefined), "off")
   assert.deepEqual(L.kumaNote("unreachable", "de"), { text: "Uptime Kuma nicht erreichbar. Gespeichert: Die Insel versucht es alle 15 min wieder.", error: true })
   assert.equal(L.kumaNote("invalid", "en").error, true)
+  assert.deepEqual(L.kumaNote("insecure", "en"), { text: "Login only over https: with kuma_auth the status page and token_url must start with https://. Nothing was sent.", error: true })
   assert.equal(L.kumaNote("ok", "de").error, false)
   assert.equal(L.kumaNote("off", "de").text, L.kumaNote("", "de").text)
 })
@@ -254,15 +255,16 @@ test("Git-Klone (#225): Status je Klon aus --git-list, nur bei eingeschalteten",
     ["~/.oh-my-zsh", "oh-my-zsh", true, ""], ["~/a", "a", true, "dirty"], ["~/b", "b", true, "detached"],
     ["~/c", "c", true, "build"], ["~/d", "d", true, ""], ["~/off", "off", false, ""]])
   const Strings = require("./lib/load").load("Strings.js")
-  for (const k of ["dirty", "detached", "build", "config"]) for (const lang of ["de", "en"])
+  for (const k of ["dirty", "detached", "build", "config", "self"]) for (const lang of ["de", "en"])
     assert.ok(Strings.hasIn(lang, "settings.git." + k), lang + " " + k)
 })
 
 test("Git-Klone (#232): eigene Git-Einstellungen: nie beobachtet, ohne Schalter, Zeile immer", () => {
   const s = L.withGitRepo(L.normalize({}), "~/off", false)
-  const rows = L.gitRows("~/a\tdirty\n~/eigen\tconfig\n~/off\tconfig\n", s)
+  const rows = L.gitRows("~/a\tdirty\n~/eigen\tconfig\n~/off\tconfig\n~/.oh-my-zsh\tself\n", s)
   assert.deepEqual(rows.map(r => [r.path, r.on, r.state, r.watched]), [
-    ["~/a", true, "dirty", true], ["~/eigen", false, "config", false], ["~/off", false, "config", false]])
+    ["~/a", true, "dirty", true], ["~/eigen", false, "config", false], ["~/off", false, "config", false],
+    ["~/.oh-my-zsh", false, "self", false]])  // #410: oh-my-zsh looks for its own updates
 })
 
 test("Agents (#158): ungetestet sind die nie echt gelaufenen", () => {

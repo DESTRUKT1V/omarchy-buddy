@@ -4,6 +4,7 @@
 # "jetzt prüfen" runs it with --now.
 #
 #   System  pending updates every 12 h, one item for all package managers
+#           (a new count only changes its title, #410)
 #           and, checked hourly, software installed with git clone
 #           (lib/updates.py, lib/gitwatch.py; a click runs
 #           omarchy-buddy-update), full disks,
@@ -31,7 +32,8 @@
 # a status page that answers ("ok", "unreachable", "invalid"; the settings page),
 # --git-list names the git clones it watches, one "~/path" per line, with a
 # tab and what the settings page says about it, if anything (no network, #225);
-# "config" for a clone not watched for its own git config (#232).
+# "config" for a clone not watched for its own git config (#232), "self" for
+# oh-my-zsh while its own update is on (#410).
 
 import base64
 import fcntl
@@ -159,16 +161,26 @@ def pending(st):
 
 
 def post_updates(st):
-    """The one update item, replaced when the picture changed."""
+    """The one update item (updates.item_move, #410): a new picture only
+    changes its title; it comes up as new only when the user had dealt with
+    it and a day has passed."""
     parts = pending(st)
     sig = json.dumps(parts)
-    if sig == st.get("update_sig"):
-        return
+    item = buddy.listed(UPDATES_KEY)
+    now = time.time()
+    shown = max(st.get("update_shown", 0), item.get("time", 0) if item else 0)
+    move = updates.item_move(parts, sig == st.get("update_sig"), bool(item), bool(item) and buddy.news_done(item), now - shown)
+    if not move:
+        return  # also: new updates too soon after the last item; the next run asks again
+    if move == "retitle":
+        buddy.retitle(UPDATES_KEY, update_title(parts))
+    else:
+        buddy.unsay(UPDATES_KEY)
+        if move == "say":
+            say(update_title(parts), t("feed.updates.body"),
+                source="system", key=UPDATES_KEY, action="updates")
+            st["update_shown"] = now
     st["update_sig"] = sig
-    buddy.unsay(UPDATES_KEY)
-    if parts:
-        say(update_title(parts), t("feed.updates.body"),
-            source="system", key=UPDATES_KEY, action="updates")
 
 
 def check_git(st, quiet):
@@ -176,7 +188,8 @@ def check_git(st, quiet):
     New ones are taken in with one "Neu im Update-Watcher" item, gone ones
     drop out; a new version on the remote goes into the update item. A
     clone that cannot be asked (offline) keeps what it said last time."""
-    found, off = gitwatch.find(), gitwatch.switched_off()
+    found = gitwatch.find()
+    off = gitwatch.switched_off() | gitwatch.self_updating(found)  # #410: oh-my-zsh reminds by itself
     known = st.get("git_repos", {})
     new = [p for p in found if p not in known and p not in off]
     st["git_repos"] = found
@@ -204,8 +217,11 @@ def git_list():
     except (OSError, ValueError, AttributeError):
         todo = {}
     out = ""
-    for path, kind, ok in gitwatch.clones():
-        state = gitwatch.offline(gitwatch.full(path), kind, todo.get(path) == kind) if ok else "config"
+    found = list(gitwatch.clones())
+    own = gitwatch.self_updating({p: k for p, k, _ in found})
+    for path, kind, ok in found:
+        state = "config" if not ok else "self" if path in own else \
+            gitwatch.offline(gitwatch.full(path), kind, todo.get(path) == kind)
         out += path + ("\t" + state if state else "") + "\n"
     return out
 
@@ -370,9 +386,11 @@ def news_slot(item):
 OLD_CHECK_GOOD = ("Update-Check: Insel läuft", "Update check: island runs")
 
 
-def tidy_news(items):
+def tidy_news(items, now=None):
     """The news without what #373 no longer keeps: the older items of each
-    slot (news_slot) and the old "Update-Check: Insel läuft" items."""
+    slot (news_slot) and the old "Update-Check: Insel läuft" items; and
+    without what happened more than a week ago (#397, buddy.news_kept)."""
+    items = buddy.news_kept(items, time.time() if now is None else now)
     return [i for i in buddy.newest_per_slot(items, news_slot)
             if not (i.get("source") == "system" and i.get("level") == "good" and i.get("title") in OLD_CHECK_GOOD)]
 
@@ -436,6 +454,17 @@ def kuma_api(url):
     return base + m.group(2), base + "heartbeat/" + m.group(2)
 
 
+class KumaInsecure(ValueError):
+    """kuma_auth with an address that is not https: nothing is sent."""
+
+
+def kuma_secure(url):
+    """https, or this machine itself: secret and token never travel in the clear (#436)."""
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    return u.scheme == "https" or u.hostname in ("127.0.0.1", "localhost", "::1")
+
+
 KUMA_TOKENS = {}  # (token_url, client_id, resource) → (token, renew after); in memory only, never in feed.json
 
 
@@ -443,8 +472,9 @@ def kuma_headers(url, renew=False):
     """For a status page behind a login (Authelia, #240): "feed": {"kuma_auth":
     {"token_url", "client_id", "secret_file"}} in config.json gets an OAuth2
     client_credentials token for the page's API prefix and sends it as
-    Authorization: Bearer. {} without kuma_auth."""
-    from urllib.parse import quote, urlencode, urlsplit
+    Authorization: Bearer. {} without kuma_auth. Raises KumaInsecure before
+    anything is sent if the page or token_url is not kuma_secure."""
+    from urllib.parse import quote, urlencode
     feed = buddy.config().get("feed")
     auth = feed.get("kuma_auth") if isinstance(feed, dict) else None
     if not isinstance(auth, dict):
@@ -452,9 +482,9 @@ def kuma_headers(url, renew=False):
     token_url, client_id, secret_file = (auth.get(k) for k in ("token_url", "client_id", "secret_file"))
     if not all(isinstance(v, str) and v for v in (token_url, client_id, secret_file)):
         raise ValueError("kuma_auth needs token_url, client_id and secret_file")
-    t_url = urlsplit(token_url)
-    if t_url.scheme != "https" and t_url.hostname not in ("127.0.0.1", "localhost"):
-        raise ValueError(f"kuma_auth: token_url must be https: {token_url}")  # the secret travels there
+    for name, address in (("token_url", token_url), ("the status page", url)):  # secret there, token here
+        if not kuma_secure(address):
+            raise KumaInsecure(f"kuma_auth: {name} must be https: {address}")
     # Authelia compares audience with the full URL, resource as a path prefix (#239)
     resource = url[:url.rindex("/api/status-page/") + len("/api/status-page/")]
     key = (token_url, client_id, resource)
@@ -496,6 +526,8 @@ def test_kuma(url):
         return "invalid"
     try:
         kuma_read(api)
+    except KumaInsecure:
+        return "insecure"
     except KUMA_ERRORS:
         return "unreachable"
     return "ok"
@@ -544,10 +576,11 @@ def check_kuma(st, quiet, url):
     try:
         names, beats = kuma_read(api)
         states = {str(k): kuma_state(v) for k, v in beats.items()}
-    except KUMA_ERRORS:
+    except KUMA_ERRORS as e:
         st["kuma_fail"] = st.get("kuma_fail", 0) + 1
         if st["kuma_fail"] == 2 and not quiet:
-            say(t("feed.kuma.unreachable"), t("feed.kuma.unreachable.body", url=url), source="kuma", level="warn", url=url)
+            key = "feed.kuma.insecure" if isinstance(e, KumaInsecure) else "feed.kuma.unreachable"
+            say(t(key), t(key + ".body", url=url), source="kuma", level="warn", url=url)
         return
     if st.get("kuma_fail", 0) >= 2 and not quiet:
         say(t("feed.kuma.reachable"), "", source="kuma", level="good", url=url)
@@ -668,9 +701,9 @@ def morning(st):
     if now.hour < 7 or st.get("morning") == today:
         return
     st["morning"] = today
-    found = pending(st) if update_news() else []
+    # #410: pending updates have their own item; the greeting only says when there are none
     say(t("feed.morning" if now.hour < 12 else "feed.morning.later", name=first_name()),
-        update_title(found) if found else t("feed.morning.current"), source="buddy", level="good",
+        "" if update_news() and pending(st) else t("feed.morning.current"), source="buddy", level="good",
         key=MORNING_KEY, replace=True)
 
 

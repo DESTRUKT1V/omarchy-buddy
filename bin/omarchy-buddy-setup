@@ -124,6 +124,7 @@ EVENTS = {
     "Stop": {"async": True},
     "StopFailure": {"async": True},
     "PermissionDenied": {"async": True},
+    "SubagentStop": {"async": True},
     "SessionEnd": {"timeout": 5},
     "PermissionRequest": {"timeout": 310},
 }

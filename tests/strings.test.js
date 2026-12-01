@@ -56,9 +56,8 @@ test("Englisch: Begrüßung, Zusammenfassung, Zustände, Pop-ups", () => {
   const now = new Date(2026, 9, 28, 17, 30).getTime() / 1000
   assert.equal(Island.when(new Date(2026, 9, 27, 23, 59).getTime() / 1000, now, en), "Oct 27 23:59")
   const s = { id: "a", name: "a", state: "working", updated: now - 600, running: [], requests: [], prompt: "hi" }
-  assert.equal(Session.stateText(s, now, en), "Claude has been quiet for 10 min")
-  assert.equal(Session.stateText(Object.assign({}, s, { state: "needs", updated: now }), now, en), "Claude needs you")
-  assert.equal(Session.rowDetail(Object.assign({}, s, { state: "done" }), now, en), "“hi”")
+  assert.equal(Session.restText(s, now, en).text, "quiet for 10 min")
+  assert.equal(Session.restDetail(Object.assign({}, s, { state: "done" }), now, en), "“hi”")
   assert.equal(Session.workText(Object.assign({}, s, { updated: now, running: [{ tool: "Read", detail: "/a/b.txt", at: now }] }), now, en), "reads b.txt")
   assert.equal(Session.askLabel({ request: { kind: "plan" } }, en), "plan to approve")
   assert.equal(Toast.checkLabel({ running: false, done: true, found: 3 }, en), "3 new")

@@ -32,7 +32,7 @@ function isRecord(o) { return !!o && typeof o.key === "string" && o.key !== "" &
 // nearest first. Probe.qml reads each level as {marker (probeOwner), ask,
 // session, note, model (modelData)}. The answer: {kind: "session", id},
 // {kind: "note", id, item}, {kind: "history" | "view" | "player"} (marked
-// parts; "bundle": an app bundle's row, #369), {kind: "groups", groups} (the ×
+// parts; "bundle": an app bundle's row, #369; "news": a news fold row, #397), {kind: "groups", groups} (the ×
 // of such a bundle: all its rows) or {kind: "none"}.
 function owner(levels) {
   for (var i = 0; i < levels.length; i++) {
@@ -48,7 +48,7 @@ function owner(levels) {
 }
 
 // May the test act on owner o? want: what the test means (a session id, a
-// record key, or "history", "forYou", "bundle", "view", "player"). c: {notes, removed, canUndo
+// record key, or "history", "forYou", "bundle", "news", "view", "player"). c: {notes, removed, canUndo
 // (the history's link undoes), forYou (IslandLogic.forYou), testPlayer}. Unknown owners never.
 function allows(o, want, c) {
   if (o.kind === "session") return o.id === want && isTestKey(o.id)
@@ -58,6 +58,7 @@ function allows(o, want, c) {
   if (o.kind === "forYou") return want === "forYou" && c.forYou.news.every(isTest)  // "alle erledigt": the whole block
     && c.notes.every(function(n) { return isTest(n) || !c.forYou.notes.some(function(g) { return g.group === n.group }) })
   if (o.kind === "bundle") return want === "bundle"  // folding only shows, nothing changes
+  if (o.kind === "news") return want === "news"  // a news fold row (#397), likewise
   if (o.kind === "groups") return want === "bundle" && c.notes.every(function(n) { return o.groups.indexOf(n.group) === -1 || isTest(n) })
   if (o.kind === "player") return want === "player" && c.testPlayer === true
   return o.kind === "view" && want === "view"
@@ -97,7 +98,8 @@ function toastBrief(t) {
   if (!t) return null
   return { title: String(t.title || ""), body: String(t.body || ""), app: String(t.app || ""),
            source: String(t.source || ""), key: String(t.key || ""), count: t.count || 1,
-           sticky: t.sticky === true, note: t.note === true, kind: String(t.kind || "") }
+           sticky: t.sticky === true, note: t.note === true, kind: String(t.kind || ""),
+           icon: !!t.icon }  // an app icon was found (#281)
 }
 
 function noteBrief(n, live) {
@@ -127,7 +129,15 @@ function snapshot(s, live) {
            settings: s.settings || null, settingsBroken: s.settingsBroken === true, settingsInvalid: s.settingsInvalid || [], away: s.away, fullscreen: s.fullscreen, paused: s.paused,
            toast: toastBrief(s.toast), queue: s.queue.map(toastBrief), heldBack: s.heldBack.length,
            notes: notes, noteCount: s.notes.length, realNotes: s.notes.filter(function(n) { return !isTest(n) }).length, ask: askBrief(s.ask), asks: s.asks.length,
-           sessions: s.sessions.length, player: s.player || null, spotify: s.spotify || null,
+           // The request card (#398): its header, a chip per request of the stack, and whether it confirms or slides right now.
+           stack: { header: String(s.askHeader || ""), busy: s.askBusy === true,
+                    chips: (s.stack || []).map(function(c) { return { label: c.label, done: c.done, current: !c.done && !!s.ask && c.key === s.ask.key } }) },
+           // The letter circle on screen (#282, Probe.qml reads it off the island) and the "Für dich" block:
+           // how many rows, and whether "alle erledigt" would touch only the test's (#283, allows).
+           initial: String(s.initial || ""),
+           forYou: s.forYou ? { count: s.forYou.notes.length + s.forYou.news.length,
+                                testOnly: allows({ kind: "forYou" }, "forYou", { notes: s.notes, forYou: s.forYou }) } : null,
+           sessions: s.sessions.length, agents: s.agents || null, player: s.player || null, spotify: s.spotify || null,
            news: (s.news || []).slice(0, noteLimit).map(function(i) { return String(i.title || "") }) }
 }
 

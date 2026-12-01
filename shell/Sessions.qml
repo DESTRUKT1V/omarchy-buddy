@@ -18,14 +18,32 @@ Scope {
   property var sessions: []
   property var previousStates: ({})
   property string raw: ""
-  property string askKey: ""       // the ask shown in the needs view
+  property string askKey: ""       // the ask shown on the card (pop-up and open view alike)
+  property var stack: []           // every ask since nothing waited (SessionLogic.stackNext)
+  property int askDir: 1           // the way the user paged last: the card slides that way
+  readonly property string askHeader: SessionLogic.stackHeader(stack, askKey, Theme.lang)
+  // An answer went to the hook: the card confirms it (`what`: a text key).
+  signal answered(string key, string what)
   property string expandedKey: ""  // the ask whose full command is shown
   property var answers: ({})       // ask key → { question: [labels] } chosen so far
   property string typingKey: ""    // the text field open: ask key + "|" + question, or + "|plan"
   property string usageRaw: ""
   readonly property var usage: SessionLogic.parseUsage(usageRaw)
   property string endingKey: ""    // the session asked about before it ends
-  property bool unfolded: false    // the long list shows every session (SessionLogic.folded)
+  property bool unfolded: false    // the long list shows every session (SessionLogic.overview)
+  // Rows unfolded to their last steps (#403): session id → true, only while the island is open.
+  property var openRows: ({})
+  function toggleRow(id) {
+    var next = Object.assign({}, openRows)
+    if (next[id]) delete next[id]
+    else next[id] = true
+    openRows = next
+    app.touch()
+  }
+  Connections {
+    target: store.app
+    function onModeChanged() { if (store.app.mode !== "open" && Object.keys(store.openRows).length) store.openRows = ({}) }
+  }
 
   // The windows Hyprland has now: a session whose window is gone runs in the background.
   readonly property var windows: Hyprland.toplevels.values.map(function(t) { return String(t.address) })
@@ -43,14 +61,10 @@ Scope {
   readonly property string needsMark: SessionLogic.needsMark(sessions, now)
   readonly property string needsName: currentAsk ? SessionLogic.agentName(currentAsk.session.agent) : "Claude"
   readonly property int shownCount: SessionLogic.shownCount(sessions, now, hidden)
-  readonly property var foldable: SessionLogic.folded(sessions, now, hidden)
-  readonly property var folded: unfolded ? ({}) : foldable
-  readonly property int foldedCount: Object.keys(foldable).length
   readonly property int backgroundCount: SessionLogic.backgroundCount(sessions, now, windows, hidden)
   readonly property string ticker: SessionLogic.ticker(sessions, now, hidden, Theme.lang)
 
   function stateOf(s) { return SessionLogic.stateOf(s, now) }
-  function stateText(s) { return SessionLogic.stateText(s, now, Theme.lang) }
   function shown(s) { return SessionLogic.shown(s, now, hidden) }
   function canHide(s) { return SessionLogic.canHide(s, now) }
   function liveRequests(s) { return SessionLogic.liveRequests(s, now) }
@@ -100,13 +114,24 @@ Scope {
     if (typingKey !== "" && !live[typingKey.split("|")[0]]) typingKey = ""
   }
   onAsksChanged: {
+    var next = SessionLogic.stackNext(stack, asks)
+    if (JSON.stringify(next) !== JSON.stringify(stack)) stack = next
     askKey = SessionLogic.shownKey(asks, askKey)
     if (typingKey !== "" || Object.keys(answers).length) forgetAnswered()
   }
 
   function pageAsk(step) {
     if (asks.length < 2) return
+    askDir = step
     askKey = SessionLogic.pagedKey(asks, askKey, step)
+    app.touch()
+  }
+
+  // A click on a chip: to that ask, while it still waits.
+  function showAsk(key) {
+    if (key === askKey || !asks.some(function(a) { return a.key === key })) return
+    askDir = SessionLogic.slideDir(stack, askKey, key)
+    askKey = key
     app.touch()
   }
 
@@ -119,10 +144,16 @@ Scope {
     app.touch()
   }
 
-  function decide(session, request, decision) { toHook(["--decide", session.id, request.id, decision]) }
+  function decide(session, request, decision) {
+    toHook(["--decide", session.id, request.id, decision])
+    answered(session.id + "/" + request.id, SessionLogic.confirmKey(request.kind, decision))
+  }
 
   // A plan goes back with the user's words; Claude keeps planning.
-  function revisePlan(session, request, text) { toHook(["--decide", session.id, request.id, "revise"], String(text || "")) }
+  function revisePlan(session, request, text) {
+    toHook(["--decide", session.id, request.id, "revise"], String(text || ""))
+    answered(session.id + "/" + request.id, SessionLogic.confirmKey("plan", "revise"))
+  }
 
   // Omarchy's default agent (Omarchy 4.0.6: SUPER+SHIFT+A starts it). Hidden
   // without one or without Omarchy's menu; the menu sets it (and starts it).
@@ -169,6 +200,7 @@ Scope {
   function sendAnswers(ask, sel) {
     var payload = SessionLogic.answerPayload(ask.request.questions, sel || selection(ask))
     toHook(["--answer", ask.session.id, ask.request.id], JSON.stringify(payload))
+    answered(ask.key, SessionLogic.confirmKey("question", ""))
   }
 
   // A forgotten session: SIGTERM to its claude, then --prune (the hook checks the pid).
@@ -219,16 +251,16 @@ Scope {
     repeat: true
     onTriggered: if (store.sessions.length > 0) Quickshell.execDetached([store.app.hook, "--prune"])
   }
-  // While a hook waits: the countdown ticks every second, and every few
-  // seconds --prune drops requests whose hook was killed.
+  // While something waits: the countdown and "wartet seit … s" tick every
+  // second, and while a hook waits --prune drops, every few seconds, requests whose hook was killed.
   Timer {
     property int ticks: 0
     interval: 1000
-    running: store.hasRequests
+    running: store.hasRequests || store.asks.length > 0
     repeat: true
     onTriggered: {
       store.app.now = Date.now() / 1000
-      if (++ticks % 5 === 0) Quickshell.execDetached([store.app.hook, "--prune"])
+      if (store.hasRequests && ++ticks % 5 === 0) Quickshell.execDetached([store.app.hook, "--prune"])
     }
   }
 }

@@ -382,6 +382,24 @@ check("git fragt nie und lässt den Index in Ruhe", gw.ENV["GIT_TERMINAL_PROMPT"
       and "BatchMode=yes" in gw.ENV["GIT_SSH_COMMAND"] and gw.ENV["GIT_OPTIONAL_LOCKS"] == "0")
 
 # 5. The feed: new clones once, the update item, offline keeps, switched off drops.
+zshrc = lambda text: open(os.path.join(HOME, ".zshrc"), "w").write(text)
+cases = {"": True, "# zstyle ':omz:update' mode disabled\nsource $ZSH/oh-my-zsh.sh\n": True,
+         "zstyle ':omz:update' mode reminder\n": True, "zstyle ':omz:update' mode auto\n": True,
+         "  zstyle \":omz:update\" mode 'prompt'\n": True, "zstyle ':omz:update' mode disabled  # selbst\n": False,
+         "zstyle ':omz:update' mode disabled\nzstyle ':omz:update' mode auto\n": True,
+         "DISABLE_AUTO_UPDATE=true\n": False, 'export DISABLE_AUTO_UPDATE="true"\n': False,
+         "DISABLE_AUTO_UPDATE=false\n": True, "# DISABLE_AUTO_UPDATE=true\n": True,
+         "DISABLE_AUTO_UPDATE=true\nzstyle ':omz:update' mode reminder\n": True,
+         "zstyle ':omz:update' frequency 13\n": True}
+got = {text: gw.omz_updates_itself(text) for text in cases}
+check("oh-my-zsh (#410): eigenes Update an oder aus, aus dem Text von ~/.zshrc", got == cases,
+      {k: v for k, v in got.items() if v != cases[k]})
+kinds = {"~/.oh-my-zsh": "omz", "~/.oh-my-zsh/custom/plugins/fzf-tab": "zsh", "~/someapp": "git"}
+check("oh-my-zsh (#410): ohne ~/.zshrc gilt omz' Standard: sucht selbst, nur omz, nicht seine Plugins",
+      gw.self_updating(kinds) == {"~/.oh-my-zsh"})
+zshrc("zstyle ':omz:update' mode disabled\n")
+check("oh-my-zsh (#410): eigenes Update aus: der Buddy zählt es", gw.self_updating(kinds) == set())
+feed.updates.REPEAT = 0  # say() is a stand-in that lists nothing: every new picture comes as a new item
 said, unsaid = [], []
 feed.say = lambda title, body="", **kw: said.append(dict(kw, title=title, body=body))
 feed.buddy.unsay = unsaid.append
@@ -438,6 +456,19 @@ check("--git-list (#225): je Klon ~/Pfad, Status nach Tab, neuer Stand aus feed.
       "~/eigen\tconfig\n" and ("~/someapp", False) in seen and all(p != "~/eigen" for p, _ in seen), (feed.git_list(), seen))
 os.remove(feed.STATE)
 check("--git-list: ohne feed.json kein neuer Stand", "build" not in feed.git_list())
+
+zshrc("zstyle ':omz:update' mode reminder\n")
+found = {"~/.oh-my-zsh": "omz", "~/.oh-my-zsh/custom/plugins/fzf-tab": "zsh"}
+states = dict.fromkeys(found, "new")
+gw.clones = lambda: [(p, k, True) for p, k in found.items()]
+said.clear()
+st = {"git_repos": {}, "git_updates": {"~/.oh-my-zsh": "omz"}}
+feed.check_git(st, quiet=False)
+check("oh-my-zsh (#410): sucht selbst: nicht gezählt und nicht als neu gemeldet, sein Plugin schon",
+      [s["title"] for s in said] == ["Neu im Update-Watcher: fzf-tab", "Updates: 1 Git-Repo"]
+      and st["git_updates"] == {"~/.oh-my-zsh/custom/plugins/fzf-tab": "zsh"}, (said, st["git_updates"]))
+check("--git-list (#410): oh-my-zsh mit dem Grund „self“", feed.git_list() == "~/.oh-my-zsh\tself\n~/.oh-my-zsh/custom/plugins/fzf-tab\n",
+      feed.git_list())
 
 up_ = feed.updates
 check("Schritte: Git-Klone vor omarchy-update",

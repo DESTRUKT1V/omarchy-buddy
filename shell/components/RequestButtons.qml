@@ -2,7 +2,9 @@ import QtQuick
 import "../theme"
 import "../SessionLogic.js" as SessionLogic
 
-// The answers to one request, by its kind, plus the way to its terminal:
+// The answers to one request, by its kind, plus the way to its terminal, or,
+// for a session without a window to go to, the way to end it (after one
+// question, #399):
 //   permission  Erlauben / Immer erlauben / Ablehnen
 //   question    Antworten (once every question has an answer; with one
 //               question and one choice the option itself answers)
@@ -21,10 +23,11 @@ Column {
   readonly property string kind: request ? request.kind : ""
   readonly property string askKey: request ? session.id + "/" + request.id : ""
   readonly property bool revising: kind === "plan" && app.sessions.typingKey === askKey + "|plan"
+  readonly property bool ending: !!session.id && app.sessions.endingKey === session.id
   spacing: Theme.s(6)
 
   Flow {
-    visible: !buttons.revising
+    visible: !buttons.revising && !buttons.ending
     width: parent.width
     spacing: Theme.s(6)
 
@@ -94,6 +97,25 @@ Column {
       key: buttons.keys ? buttons.keys + "|" + buttons.session.id + "|window" : ""
       onClicked: buttons.app.sessions.focusSession(buttons.session)
     }
+    ActionButton {
+      visible: buttons.focusButton && buttons.app.sessions.canEnd(buttons.session)
+      label: Theme.t("sessions.end")
+      key: buttons.keys ? buttons.keys + "|" + buttons.session.id + "|end" : ""
+      onClicked: { buttons.app.sessions.endingKey = buttons.session.id; buttons.app.touch() }
+    }
+  }
+  Label {
+    visible: buttons.ending
+    width: parent.width
+    text: buttons.ending ? SessionLogic.endQuestion(buttons.session, buttons.app.now, Theme.lang) : ""
+    wrapMode: Text.WordWrap
+    font.pixelSize: Theme.fCaption
+  }
+  Row {
+    visible: buttons.ending
+    spacing: Theme.s(6)
+    ActionButton { label: Theme.t("sessions.endNow"); strong: true; onClicked: buttons.app.sessions.endSession(buttons.session) }
+    ActionButton { label: Theme.t("cancel"); onClicked: { buttons.app.sessions.endingKey = ""; buttons.app.touch() } }
   }
   TypeField {
     visible: buttons.revising

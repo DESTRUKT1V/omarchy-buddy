@@ -95,6 +95,26 @@ def summary(counts, omarchy, git=None):
     return parts
 
 
+REPEAT = 24 * 3600  # seconds until the update item may come up as new again
+
+
+def item_move(parts, same, listed, done, since):
+    """What happens to the one update item (#410). parts: summary(); same:
+    the item already says so; listed: it is in the news; done: the user has
+    read it; since: seconds since it last came up.
+    "": nothing; "drop": everything is current, it goes; "retitle": only its
+    title changes (no pop-up, not unread again); "say": it comes up as new,
+    only when it was done or gone and REPEAT has passed. Not listed and too
+    early is "" too: the caller asks again on its next run."""
+    if same:
+        return ""
+    if not parts:
+        return "drop"
+    if since >= REPEAT and (done or not listed):
+        return "say"
+    return "retitle" if listed else ""
+
+
 def steps(counts, omarchy, have, git=None):
     """The commands that install the updates, in order. have(program) says
     whether it is installed. On Omarchy `omarchy-update` comes last
