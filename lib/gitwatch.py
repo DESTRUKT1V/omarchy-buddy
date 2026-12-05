@@ -239,8 +239,8 @@ def self_updating(found, home=None):
     that (#410): ~/.oh-my-zsh while omz_updates_itself(). Its custom plugins
     and themes (kind "zsh") have no update of their own and stay."""
     try:
-        with open(os.path.join(home or buddy.HOME, ".zshrc"), errors="replace") as f:
-            zshrc = f.read()
+        with buddy.open_regular(os.path.join(home or buddy.HOME, ".zshrc"), errors="replace") as f:
+            zshrc = f.read(1_000_000)
     except OSError:
         zshrc = ""
     return {p for p, k in found.items() if k == "omz"} if omz_updates_itself(zshrc) else set()

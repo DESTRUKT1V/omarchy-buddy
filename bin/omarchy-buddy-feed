@@ -489,8 +489,8 @@ def kuma_headers(url, renew=False):
     resource = url[:url.rindex("/api/status-page/") + len("/api/status-page/")]
     key = (token_url, client_id, resource)
     if renew or KUMA_TOKENS.get(key, ("", 0))[1] <= time.time():
-        with open(os.path.expanduser(secret_file)) as f:
-            secret = f.read().strip()
+        with buddy.open_regular(os.path.expanduser(secret_file)) as f:
+            secret = f.read(65536).strip()
         basic = base64.b64encode(f"{quote(client_id, safe='')}:{quote(secret, safe='')}".encode()).decode()
         body = urlencode({"grant_type": "client_credentials", "scope": "authelia.bearer.authz", "resource": resource})
         answer = json.loads(fetch(token_url, headers={"Authorization": "Basic " + basic}, data=body.encode()))

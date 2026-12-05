@@ -10,6 +10,7 @@
 import fcntl
 import json
 import os
+import stat
 import sys
 import time
 
@@ -79,6 +80,18 @@ def private_open(path):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     os.fchmod(fd, 0o600)
     return os.fdopen(fd, "w")
+
+
+def open_regular(path, mode="r", **kw):
+    """open(path) for reading, but only a regular file and without ever
+    waiting: where an event, a repository or the config names the path, it
+    can be a FIFO or a device, and a plain open() of one blocks for good
+    (#444). OSError for anything else than a regular file."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):  # (on the open file: a check before open() could be outrun)
+        os.close(fd)
+        raise OSError(f"not a regular file: {path}")
+    return os.fdopen(fd, mode, **kw)
 
 
 def config():

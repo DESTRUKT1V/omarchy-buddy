@@ -8,7 +8,7 @@ const NOW = 1_000_000
 function session(fields) {
   return Object.assign({ id: "s", state: "idle", cwd: "/x/proj", name: "proj", tool: "", detail: "", prompt: "",
                          error: false, errorText: "", running: [], orca: false, requests: [], window: "",
-                         pid: 0, origin: "", updated: NOW, since: 0 }, fields)
+                         pid: 0, started: 0, origin: "", updated: NOW, since: 0 }, fields)
 }
 
 function request(id, until, fields) {
@@ -229,16 +229,18 @@ test("Hintergrund: Claude-Dienst, verschwundenes Fenster, Orca bleibt erreichbar
   assert.equal(L.background(session({ window: "0x999" }), []), false)
 })
 
-test("Hintergrund: zählen (nur sichtbare), beenden nur mit pid", () => {
+test("Hintergrund: zählen (nur sichtbare), beenden nur mit pid und Startzeit", () => {
   const wins = ["0xabc"]
-  const list = [session({ id: "a", window: "0xabc" }), session({ id: "b", origin: "daemon", pid: 7 }),
+  const list = [session({ id: "a", window: "0xabc" }), session({ id: "b", origin: "daemon", pid: 7, started: 99 }),
                 session({ id: "c", window: "0x1", updated: NOW - 4000 }), session({ id: "d", window: "0x2" })]
   assert.equal(L.backgroundCount(list, NOW, wins), 2)
   assert.equal(L.canEnd(list[1], wins), true)
   assert.equal(L.canEnd(list[3], wins), false)
-  assert.equal(L.canEnd(session({ window: "0xabc", pid: 7 }), wins), false)
-  assert.deepEqual(L.parseSessions(JSON.stringify({ x: { pid: 42, origin: "daemon" } })).map(s => [s.pid, s.origin]),
-                   [[42, "daemon"]])
+  assert.equal(L.canEnd(session({ window: "0xabc", pid: 7, started: 99 }), wins), false)
+  // #444: ein Eintrag von vor 1.5.1 hat keine Startzeit – der Hook würde nichts beenden
+  assert.equal(L.canEnd(session({ origin: "daemon", pid: 7 }), wins), false)
+  assert.deepEqual(L.parseSessions(JSON.stringify({ x: { pid: 42, started: 99, origin: "daemon" } })).map(s => [s.pid, s.started, s.origin]),
+                   [[42, 99, "daemon"]])
 })
 
 test("Beenden: Rückfrage nennt die Sitzung, warnt, wenn sie arbeitet", () => {

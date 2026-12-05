@@ -80,7 +80,7 @@ STALE_AFTER = 12 * 3600  # --prune drops sessions without a hook event for this 
 
 
 # The state holds commands and questions from Claude: the user's alone.
-private_dir, private_open = buddy.private_dir, buddy.private_open
+private_dir, private_open, open_regular = buddy.private_dir, buddy.private_open, buddy.open_regular
 
 
 def locked_update(change):
@@ -106,12 +106,23 @@ def locked_update(change):
         os.replace(tmp, STATE)
 
 
-def proc_parent(pid):
+def proc_stat(pid, field):
+    """A number from /proc/PID/stat, by its field number in proc(5); 0 without the process."""
     try:
         with open(f"/proc/{pid}/stat") as f:
-            return int(f.read().rsplit(")", 1)[1].split()[1])
+            return int(f.read().rsplit(")", 1)[1].split()[field - 3])
     except (OSError, ValueError, IndexError):
         return 0
+
+
+def proc_parent(pid):
+    return proc_stat(pid, 4)
+
+
+def proc_start(pid):
+    """When the process started (clock ticks since boot): with the pid it
+    names one process for good, where a pid alone is handed out again (#444)."""
+    return proc_stat(pid, 22)
 
 
 def proc_name(pid):
@@ -247,22 +258,23 @@ def place_of(cwd):
         try:
             if os.path.isdir(git):
                 gitdir = git
-            elif os.path.isfile(git):
-                with open(git, errors="replace") as f:
-                    line = f.read(1024).strip()
+            else:
+                try:
+                    with open_regular(git, errors="replace") as f:
+                        line = f.read(1024).strip()
+                except OSError:  # no .git here, or nothing a repository keeps: further up
+                    parent = os.path.dirname(folder)
+                    if parent == folder:
+                        break
+                    folder = parent
+                    continue
                 if not line.startswith("gitdir:"):
                     break
                 gitdir = os.path.normpath(os.path.join(folder, line[7:].strip()))
-            else:
-                parent = os.path.dirname(folder)
-                if parent == folder:
-                    break
-                folder = parent
-                continue
             common, linked, _ = gitdir.rpartition("/worktrees/")  # (a bare repository's worktrees: REPO.git/worktrees/NAME)
             main = common[:-5] if common.endswith("/.git") else common
             place.update(root=main if linked else folder, worktree=bool(linked), checkout=os.path.basename(folder))
-            with open(os.path.join(gitdir, "HEAD"), errors="replace") as f:
+            with open_regular(os.path.join(gitdir, "HEAD"), errors="replace") as f:
                 head = f.read(300).strip()
             if head.startswith("ref: refs/heads/"):
                 place["branch"] = head[16:][:80]
@@ -353,7 +365,7 @@ def patch_edits(patch, cwd):
             empty_add[0] = kind == "Add"
             if kind == "Delete":
                 try:
-                    with open(file) as f:
+                    with open_regular(file) as f:
                         edits.append((file, f.read(DIFF_MAX + 1), "", False))
                 except (OSError, ValueError):
                     edits.append((file, "", "", False))
@@ -381,7 +393,7 @@ def file_edits(tool, tool_input, cwd=""):
         pairs = [(e.get("old_string"), e.get("new_string")) for e in i.get("edits") or [] if isinstance(e, dict)]
     elif tool == "Write":
         try:
-            with open(path) as f:
+            with open_regular(path) as f:
                 pairs = [(f.read(DIFF_MAX + 1), i.get("content"))]
         except ValueError:
             return [], True  # not text: nothing to show
@@ -412,9 +424,9 @@ def file_edits(tool, tool_input, cwd=""):
 def notebook_cell(path, cell_id):
     """The source of a notebook cell (by id, or "cell-N"), "" if not found."""
     try:
-        if os.path.getsize(path) > 5_000_000:
-            return ""
-        with open(path) as f:
+        with open_regular(path) as f:
+            if os.fstat(f.fileno()).st_size > 5_000_000:
+                return ""
             cells = json.load(f).get("cells") or []
         m = re.fullmatch(r"cell-(\d+)", str(cell_id or ""))
         cell = next((c for c in cells if c.get("id") == cell_id), None) or \
@@ -472,7 +484,7 @@ def plan_text(tool_input):
     plan = tool_input.get("plan")
     if not isinstance(plan, str) or not plan.strip():
         try:
-            with open(str(tool_input.get("planFilePath") or "")) as f:
+            with open_regular(str(tool_input.get("planFilePath") or "")) as f:
                 plan = f.read(PLAN_MAX + 1)
         except (OSError, ValueError):
             plan = ""
@@ -884,9 +896,14 @@ def handle_event(event, agent="claude"):
 
     found = {}
 
+    def lacking(record):
+        """The record lacks its window or process, or the process's start time (written before #444)."""
+        return ((not record.get("window") or not record.get("pid")) and record.get("origin") != "daemon") \
+            or bool(record.get("pid") and not record.get("started"))
+
     def look_up(record):
         """The window etc. for a record that lacks them (once per event)."""
-        if (not record.get("window") or not record.get("pid")) and record.get("origin") != "daemon" and not found:
+        if lacking(record) and not found:
             found["pid"], found["window"], found["origin"], found["env"] = \
                 find_agent_and_window(agent, event.get("cwd") or record.get("cwd", ""))
 
@@ -906,9 +923,11 @@ def handle_event(event, agent="claude"):
 
     def update(sessions, **fields):
         record = sessions.get(session_id) or {}
-        if (not record.get("window") or not record.get("pid")) and record.get("origin") != "daemon":
+        if lacking(record):
             look_up(record)  # (only if the record changed since)
             record.update({k: found[k] for k in ("pid", "window", "origin") if found[k]})
+            if found["pid"]:
+                record["started"] = proc_start(found["pid"])
         # Codex's (opencode's) environment is only known where its window was looked up (served_start).
         env = found.get("env", {}) if agent in SERVERS else os.environ
         # (a daemon inherits ORCA_* when it was started in an Orca terminal)
@@ -1289,8 +1308,9 @@ def report_command(status, seconds, shell_pid, command):
               source="terminal", level="good" if ok else "error", window=window, private=bool(command))
 
 
-def alive(pid):
-    return bool(pid) and os.path.exists(f"/proc/{pid}")
+def alive(pid, started=0):
+    """The process lives; with `started` (proc_start) also: it still is the same one."""
+    return bool(pid) and os.path.exists(f"/proc/{pid}") and (not started or proc_start(pid) == started)
 
 
 def prune():
@@ -1304,7 +1324,7 @@ def prune():
         for sid in list(sessions):
             record = sessions[sid]
             try:
-                dead = record.get("pid") and not alive(record["pid"])
+                dead = record.get("pid") and not alive(record["pid"], record.get("started"))
                 if dead or now - float(record.get("updated") or 0) > STALE_AFTER:
                     del sessions[sid]
                     continue
@@ -1331,21 +1351,34 @@ def prune():
 
 def end_session(session_id):
     """The user ends a forgotten session from the island: SIGTERM to its claude
-    or codex (only if that pid still is one), then drop what is gone."""
+    or codex, only if that pid still is one and started when the session's
+    did (#444: a pid is handed out again, also to another session of the same
+    agent). A record without a start time (written before #444) ends nothing:
+    rather none than the wrong one. Then drop what is gone."""
     try:
         with open(STATE) as f:
             record = json.load(f).get(session_id) or {}
-        pid = int(record.get("pid") or 0)
+        pid, started = int(record.get("pid") or 0), int(record.get("started") or 0)
     except (OSError, ValueError, TypeError, AttributeError):
         return
-    if pid <= 1 or not is_agent(pid, record.get("agent") if record.get("agent") in AGENT_NAMES else "claude"):
+    if pid <= 1 or not started:
         return
     try:
-        os.kill(pid, signal.SIGTERM)
+        # The handle names the process that has the pid now; the checks after it
+        # say it is the session's, so the signal cannot reach a later owner of the pid.
+        fd = os.pidfd_open(pid)
     except OSError:
         return
+    try:
+        if proc_start(pid) != started or not is_agent(pid, record.get("agent") if record.get("agent") in AGENT_NAMES else "claude"):
+            return
+        signal.pidfd_send_signal(fd, signal.SIGTERM)
+    except OSError:
+        return
+    finally:
+        os.close(fd)
     for _ in range(50):
-        if not alive(pid):
+        if not alive(pid, started):
             break
         time.sleep(0.1)
     prune()

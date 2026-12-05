@@ -914,7 +914,8 @@ def check_queue(run):
               f"Antworten {r!r}, {back!r}, gezeigt {s.get('ask')}")
         # #399: a session without a window (the hook under systemd-run found none) that has a process can be
         # ended from its card. The process is this test: --end would refuse it (no agent), and nothing confirms.
-        patch_session(first, pid=os.getpid())
+        # (started: the island offers it only for a process the hook can tell from a later one, #444)
+        patch_session(first, pid=os.getpid(), started=int(open("/proc/self/stat").read().rsplit(")", 1)[1].split()[19]))
         set_usage(first, 42)
         check("Karte: Füllstand in der Kontextzeile (#399)", shows("Kontext 42 %", "Context 42%"))
         asked = click(first, "Beenden …", "End …")

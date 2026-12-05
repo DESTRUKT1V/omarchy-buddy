@@ -210,6 +210,7 @@ PLUGIN_MARK = "// Omarchy-Buddy: written by omarchy-buddy-setup, removed by omar
 KNOWN_DEFAULTS = [
     ["Dictation", "ScreenRecording", "Reminder", "NightLight", "Dnd", "StayAwake"],  # 4.0
     ["PasswordlessSudo", "ScreenRecording", "RemoteSession", "Reminder", "NightLight", "Dnd", "StayAwake"],  # 4.5
+    ["PasswordlessSudo", "PasswordlessLogin", "ScreenRecording", "RemoteSession", "Reminder", "NightLight", "Dnd", "StayAwake"],  # 4.6
 ]
 
 

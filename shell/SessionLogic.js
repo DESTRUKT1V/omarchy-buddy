@@ -78,7 +78,7 @@ function parseSessions(raw, now) {
                 branch: String(s.branch || ""), trail: parseRunning(s.trail), steps: parseSteps(s.steps),
                 orca_terminal: String(s.orca_terminal || ""), orca_pane: String(s.orca_pane || ""),
                 requests: parseRequests(s.requests), window: String(s.window || ""),
-                pid: Number(s.pid || 0), origin: String(s.origin || ""),
+                pid: Number(s.pid || 0), started: Number(s.started || 0), origin: String(s.origin || ""),
                 updated: Number(s.updated || 0), since: Number(s.since || 0) })
   }
   return sortSessions(list, now)
@@ -399,8 +399,9 @@ function backgroundCount(sessions, now, windows, hidden) {
 }
 
 // The user can end a session from the island when nothing else gets them to it.
+// (started: the hook ends only a process it can tell from a later one with the same pid, #444)
 function canEnd(s, windows) {
-  return s.pid > 0 && background(s, windows)
+  return s.pid > 0 && s.started > 0 && background(s, windows)
 }
 
 // The question before the user ends a session from the island.

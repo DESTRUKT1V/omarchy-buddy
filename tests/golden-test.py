@@ -36,6 +36,7 @@ def normalize(text):
                   r'"root": "$ORT", \1', text)
     text = re.sub(r'("(?:updated|since|at|until|time|resets)": )-?[0-9.e+]+', r"\1T", text)
     text = re.sub(r'("pid": )\d+', r"\1P", text)
+    text = re.sub(r'("started": )\d+', r"\1S", text)  # a process's start time (#444)
     text = re.sub(r"\b\d+-\d{15,}\b", "R", text)  # request ids
     text = re.sub(r"(done-[^\"]*-)\d+", r"\1T", text)
     text = re.sub(r"\d{8}-\d{6}", "DATUM", text)  # backups

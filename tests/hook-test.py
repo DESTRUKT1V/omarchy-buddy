@@ -473,6 +473,50 @@ check("Projekt: einmal je Sitzung und Ordner", state()["p1"]["branch"] == "main"
 run(event={"session_id": "p1", "cwd": os.path.join(repo, "shell"), "hook_event_name": "UserPromptSubmit", "prompt": "x"})
 check("Projekt: der Zweig mit jeder Eingabe neu", state()["p1"]["branch"] == "anders")
 
+# 11a. #444: a FIFO where git keeps a file (HEAD, .git, also behind a worktree's
+# "gitdir:") must not hold the hook: it ends at once, writes the session, no branch.
+def place_fast(cwd, sid):
+    try:
+        subprocess.run([HOOK], input=json.dumps({"session_id": sid, "cwd": cwd, "hook_event_name": "SessionStart"}),
+                       env=ENV, capture_output=True, text=True, timeout=5)
+    except subprocess.TimeoutExpired:
+        return "hängt"
+    r = state().get(sid, {})
+    return r.get("root"), r.get("worktree"), r.get("checkout"), r.get("branch"), r.get("state")
+
+
+fifo_head = os.path.join(RT, "fifo-head")
+os.makedirs(os.path.join(fifo_head, ".git"))
+os.mkfifo(os.path.join(fifo_head, ".git", "HEAD"))
+check("Sonderdatei: FIFO als HEAD hält den Hook nicht auf", place_fast(fifo_head, "f1") == (fifo_head, False, "fifo-head", "", "idle"),
+      f"{place_fast(fifo_head, 'f1')}")
+fifo_git = os.path.join(RT, "fifo-git")
+os.makedirs(fifo_git)
+os.mkfifo(os.path.join(fifo_git, ".git"))
+check("Sonderdatei: FIFO als .git ist kein Repository", place_fast(fifo_git, "f2") == (fifo_git, False, "fifo-git", "", "idle"),
+      f"{place_fast(fifo_git, 'f2')}")
+fifo_far, fifo_wt = os.path.join(RT, "fifo-fern"), os.path.join(RT, "fifo-wt")
+os.makedirs(fifo_far)
+os.makedirs(fifo_wt)
+os.mkfifo(os.path.join(fifo_far, "HEAD"))
+with open(os.path.join(fifo_wt, ".git"), "w") as f:
+    f.write(f"gitdir: {fifo_far}\n")
+check("Sonderdatei: gitdir-Verweis auf einen Ordner mit FIFO", place_fast(fifo_wt, "f3") == (fifo_wt, False, "fifo-wt", "", "idle"),
+      f"{place_fast(fifo_wt, 'f3')}")
+# The other files an event names: a plan, a file to be overwritten or deleted, a notebook.
+fifo = os.path.join(RT, "fifo")
+os.mkfifo(fifo)
+code = ("import sys, json; sys.path.insert(0, sys.argv[1]); import hook; p = sys.argv[2]; print(json.dumps(["
+        "hook.plan_text({'planFilePath': p}), hook.file_edits('Write', {'file_path': p, 'content': 'neu'}), "
+        "hook.patch_edits('*** Delete File: ' + p, '/'), hook.notebook_cell(p, 'cell-0')]))")
+try:
+    out = json.loads(subprocess.run([sys.executable, "-c", code, os.path.join(os.path.dirname(HOOK), "..", "lib"), fifo],
+                                    env=ENV, capture_output=True, text=True, timeout=5).stdout)
+except (subprocess.TimeoutExpired, ValueError) as e:
+    out = str(e)
+check("Sonderdatei: Plan, Write, Delete und Notebook lesen kein FIFO",
+      out == ["", [[{"file": fifo, "old": "", "new": "neu", "created": False}], False], [[fifo, "", "", False]], ""], f"{out}")
+
 # 11b. Async overtaking: a Stop that arrives after the next prompt started leaves the new round
 #      alone (since lies after the Stop's start); a compaction mid-round keeps it working.
 run(event={"session_id": "s3", "cwd": "/x/proj", "hook_event_name": "UserPromptSubmit", "prompt": "runde zwei"})
@@ -651,13 +695,27 @@ victim = subprocess.Popen([fake, "60"])
 other = subprocess.Popen(["sleep", "60"])
 with open(STATE) as f:
     data = json.load(f)
-data["end1"] = {"state": "idle", "pid": victim.pid, "updated": time.time()}
-data["end2"] = {"state": "idle", "pid": other.pid, "updated": time.time()}
+def started(pid):
+    return int(open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[19])
+
+
+# (#444) the pid went to another session of the same agent: a claude with another start time; and a record from before, without one
+reused, old = subprocess.Popen([fake, "60"]), subprocess.Popen([fake, "60"])
+data["end1"] = {"state": "idle", "pid": victim.pid, "started": started(victim.pid), "updated": time.time()}
+data["end2"] = {"state": "idle", "pid": other.pid, "started": started(other.pid), "updated": time.time()}
+data["end3"] = {"state": "idle", "pid": reused.pid, "started": started(reused.pid) - 1, "updated": time.time()}
+data["end4"] = {"state": "idle", "pid": old.pid, "updated": time.time()}
 with open(STATE, "w") as f:
     json.dump(data, f)
 threading.Thread(target=victim.wait, daemon=True).start()  # reap, as claude's parent would
+run("--end", "end3")
+run("--end", "end4")
+check("Beenden: anderer claude unter derselben PID (andere Startzeit) bleibt", reused.poll() is None)
+check("Beenden: Eintrag ohne Startzeit beendet nichts", old.poll() is None and "end4" in state())
 run("--end", "end1")
 run("--end", "end2")
+check("Aufräumen: Eintrag, dessen PID ein anderer Prozess hat, ist weg", "end3" not in state() and "end4" in state())
+reused.kill(); old.kill()
 check("Beenden: claude beendet, Sitzung weg", victim.wait(timeout=2) == -signal.SIGTERM and "end1" not in state())
 check("Beenden: fremder Prozess bleibt", other.poll() is None and "end2" in state())
 other.kill()

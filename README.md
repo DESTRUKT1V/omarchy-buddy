@@ -277,8 +277,7 @@ user. It cannot protect you from a process that already runs as you:
 Requirements:
 
 - [Omarchy](https://omarchy.org) 4.0 or later (Arch Linux) with its
-  Quickshell-based shell (plugins, `omarchy plugin`); runs on 4.0, ready for
-  4.5.
+  Quickshell-based shell (plugins, `omarchy plugin`); runs on 4.0 to 4.6.
   Other distributions and desktops are not supported.
 - Hyprland 0.56 or later with its Lua config (Omarchy's default): jumping
   to a session's window and the Spotify "+" use its Lua dispatcher
@@ -475,7 +474,8 @@ within 30 s the terminal is where you answer. Oh My Pi's requests show as
 - **Background**: sessions without a window (from the Claude service,
   `claude --bg`, or whose terminal was closed) are listed as "in the
   background", in their own colour, without "To the window". "End …" asks
-  first and then sends SIGTERM to that claude process.
+  first and then sends SIGTERM to that claude process, only if it still is
+  the process the session runs in (process number and start time).
 - **Session list**: grouped by project (one repository: its main checkout
   and the worktrees of it, read from `.git` without starting git; otherwise
   the folder). A project with several sessions gets a heading ("companion,

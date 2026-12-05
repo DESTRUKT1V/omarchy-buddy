@@ -3,6 +3,29 @@
 Versions follow [Semantic Versioning](https://semver.org); the version lives in
 `manifest.json`.
 
+## 1.5.1 – 2026-12-05
+
+Fixes from the review of 1.5.0 for plugins.omarchy.org and for Omarchy 4.6:
+
+- **A special file can no longer hold up the hook** (#444): files whose path
+  comes from somewhere else (a repository's `.git` and `HEAD`, a plan file,
+  the file behind a diff, a notebook, `~/.zshrc`, `secret_file`) are opened
+  only if they are regular files, and without waiting. Before, a named pipe
+  (FIFO) in such a place, for example as a repository's `HEAD`, made the
+  hook wait forever, before it wrote the session's state.
+- **"End …" only ends the session it shows** (#444): the hook now keeps the
+  start time of a session's process beside its process number and ends it
+  only if both still match. Before, once the number had been given to a new
+  process, "End …" could end another session of the same agent. Sessions
+  noted by 1.5.0 or earlier have no start time: they offer "End …" again
+  after their next hook event. An entry whose process number now belongs
+  to another process is removed right away instead of after 12 hours.
+- **No false problem report on Omarchy 4.6** (#445): the setup knows
+  Omarchy 4.6's indicator list (new: `PasswordlessLogin`). With 1.5.0 on
+  Omarchy 4.6 the check after an update reported a problem as news although
+  the bar was right; the bar's indicator list itself was already followed
+  correctly.
+
 ## 1.5.0 – 2026-12-01
 
 New since 1.4.1: a shorter news list, one card for several agent requests,

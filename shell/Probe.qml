@@ -45,7 +45,11 @@ Scope {
   // While a test clicks and types, the island takes no keys: the user may be
   // typing elsewhere, and a click outside would close what the test opened.
   function drive() { app.testDriving = true; driving.restart() }
-  Timer { id: driving; interval: 10000; onTriggered: probe.app.testDriving = false }
+  Timer { id: driving; interval: 10000; onTriggered: probe.app.testDriving = probe.held }
+  // The view testOpen or testSettingsPage opened: the same for as long as it is open (a check may
+  // take longer than the timer; notifications.keyboard's view is not held, it is there for the keys).
+  property bool held: false
+  function hold() { held = app.opened; if (held) app.testDriving = true }
 
   // config.json is read again every 15 s; that must not end a test early.
   Connections {
@@ -106,6 +110,7 @@ Scope {
     target: probe.app
     function onOpenedChanged() {
       probe.viewByTest = probe.app.opened && probe.acting
+      if (!probe.app.opened && probe.held) { probe.held = false; probe.app.testDriving = driving.running }
       if (probe.app.opened && probe.bundlesOpen) probe.showBundles()
       probe.watch()
     }
@@ -387,7 +392,7 @@ Scope {
         var why = probe.blocked()
         if (why) return why
       } else if (probe.run && probe.app.opened && !probe.viewByTest) return "interrupted:view"
-      probe.act(function() { probe.app.opened = on && !probe.app.veiled })
+      probe.act(function() { probe.app.opened = on && !probe.app.veiled; probe.hold() })
       return "ok"
     }
 
@@ -456,7 +461,7 @@ Scope {
       } else if (probe.run && probe.app.settingsShown && !probe.settingsByTest) return "interrupted:view"
       probe.act(function() {
         probe.drive()
-        if (on) probe.app.opened = true
+        if (on) { probe.app.opened = true; probe.hold() }
         probe.app.settingsShown = on
       })
       return "ok"
