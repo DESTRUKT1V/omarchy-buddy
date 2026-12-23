@@ -22,8 +22,11 @@
 # waits for a decision file named after that request, never the session.
 #
 # Codex calls it with --codex. Its events look like Claude's (its shell is
-# "Bash", apply_patch edits files), plus Interrupt (Escape); it has no
-# questions or plans, and a decision is allow or deny only.
+# "Bash", apply_patch edits files), plus Interrupt (Escape); a decision is
+# allow or deny only. Its questions come as PreToolUse and are answered in
+# its window only (#551): request_user_input (plan mode) waits there, so the
+# session asks at once; request_user_input_async does not wait, so the
+# session asks when its round ends. Its subagents say when they start.
 #
 # Further agents call it with --agent NAME (OTHER_AGENTS), Grok and Cursor
 # like Claude (they run ~/.claude/settings.json's hooks too; their events
@@ -39,7 +42,11 @@
 #   omarchy-buddy-hook --prune    drop sessions whose claude process is gone and
 #                                requests whose hook is gone
 #   omarchy-buddy-hook --decide SESSION REQUEST allow|always|deny|auto
+#   omarchy-buddy-hook --decide SESSION REQUEST hold   the user writes a reason: wait 5 min
+#   omarchy-buddy-hook --decide SESSION REQUEST stop   deny and end Claude's turn (Claude only)
 #   omarchy-buddy-hook --decide SESSION REQUEST revise <TEXT   plan: keep planning
+#   omarchy-buddy-hook --decide SESSION REQUEST reason|reason-stop <TEXT   the same with the
+#                                user's words (Claude only)
 #   omarchy-buddy-hook --answer SESSION REQUEST <'{"question": "answer", …}'
 #   omarchy-buddy-hook --decide SESSION focus     stop all waits of the session
 #   omarchy-buddy-hook --orca-goto TERMINAL PANE   show that Orca pane
@@ -53,6 +60,7 @@ import re
 import signal
 import sys
 import time
+import unicodedata
 
 # subprocess and shutil are imported where a process starts: most events start
 # none, and the two imports cost about a fifth of the hook's time.
@@ -77,6 +85,7 @@ PARENT = os.getppid()  # the agent's shell; a hook that goes on in the backgroun
 REQUEST_ID = re.compile(r"^[0-9]+-[0-9]+$")
 DONE_MIN_SECONDS = 20  # shorter runs finish while the user is still looking
 STALE_AFTER = 12 * 3600  # --prune drops sessions without a hook event for this long
+REMIND_AFTER = 300  # a wait this long without an answer brings one reminder (#547)
 
 
 # The state holds commands and questions from Claude: the user's alone.
@@ -242,6 +251,30 @@ def shorten(text, n):
         return text
     cut = text[:n - 1]
     return (cut.rsplit(" ", 1)[0] if " " in cut else cut).rstrip(" ,.;:") + "…"
+
+
+def last_sentence(text, n=160):
+    """The agent's last words (#549) as plain text: the last sentence of its
+    message (with the ones before it, up to 25 characters), at most n long."""
+    text = " ".join(re.sub(r"`|\*\*", "", text if isinstance(text, str) else "").split())
+    start = next((m.end() for m in reversed(list(re.finditer(r"[^\s.!?]{3,}[.!?](?=\s)", text)))
+                  if len(text) - m.end() > 25), 0)
+    return shorten(text[start:].strip(), n)
+
+
+# What may stand after a question's "?" at the end of a message (#552):
+# closing quotes and brackets, markdown, emoji (with their joiners and skin tones).
+AFTER_QUESTION = set(")]}\"'»«”“’‘›‹」』*_~")
+
+
+def ends_with_question(text):
+    """The agent's message ends with a question: its last "?" comes last,
+    only closing quotes, brackets, markdown or emoji may follow."""
+    text = text.rstrip() if isinstance(text, str) else ""
+    while text and (text[-1] in AFTER_QUESTION or text[-1].isspace()
+                    or unicodedata.category(text[-1]) in ("So", "Sk", "Mn", "Me", "Cf")):
+        text = text[:-1]
+    return text.endswith("?")
 
 
 def place_of(cwd):
@@ -519,7 +552,7 @@ def valid_answers(questions, answers):
 PLAN_MODES = {"auto": "auto", "allow": "default"}
 
 
-def decision_result(kind, decision, tool_input, suggestions):
+def decision_result(kind, decision, tool_input, suggestions, agent="claude"):
     """The PermissionRequest decision for what the user chose in the island, or
     None: the terminal asks."""
     if not isinstance(decision, dict):
@@ -539,11 +572,16 @@ def decision_result(kind, decision, tool_input, suggestions):
             text = " ".join(str(decision.get("text") or "").split())
             return {"behavior": "deny", "message": text or t("plan.revise", name=first_name() or "User")}
         return None
-    if choice not in ("allow", "always", "deny"):
+    if choice not in ("allow", "always", "deny", "stop"):
         return None
-    result = {"behavior": "deny" if choice == "deny" else "allow"}
-    if choice == "deny":
-        result["message"] = t("denied")
+    result = {"behavior": "allow"}
+    if choice in ("deny", "stop"):
+        # The user's words and interrupt only for Claude (#548): Codex
+        # reserves interrupt and fails closed on it.
+        text = " ".join(str(decision.get("text") or "").split()) if agent == "claude" else ""
+        result = {"behavior": "deny", "message": text or t("denied")}
+        if choice == "stop" and agent == "claude":
+            result["interrupt"] = True
     if choice == "always" and suggestions:
         result["updatedPermissions"] = suggestions
     return result
@@ -636,16 +674,24 @@ def island_alive():
         return False
 
 
-def wait_for_decision(request_id, seconds):
+def wait_for_decision(request_id, seconds, hold=None):
     """Wait for a decision from the island, also while the terminal is in
-    view; "focus" ("Zum Fenster") ends the wait early."""
+    view; "focus" ("Zum Fenster") ends the wait early, "hold" (the user
+    writes a reason, #548) makes it as long as for a plan, counted from the
+    start: Claude's timeout for the hook is only a little longer (#552)."""
     path = os.path.join(DECIDE_DIR, request_id)
-    deadline = time.monotonic() + seconds
+    start = time.monotonic()
+    deadline = start + seconds
     while time.monotonic() < deadline:
         try:
             with open(path) as f:
                 decision = parse_decision(f.read())
             os.remove(path)
+            if decision == {"decision": "hold"}:
+                if hold:
+                    hold()
+                    deadline = start + WAIT_READ_SECONDS
+                continue
             return decision
         except OSError:
             time.sleep(0.05)  # Claude goes on at most this long after the click
@@ -893,6 +939,11 @@ def handle_event(event, agent="claude"):
     if name == "SessionEnd":
         locked_update(lambda s: s.pop(session_id, None))
         return
+    if agent == "codex" and event.get("agent_type") == "default":  # Codex's role without a name: "Subagent"
+        event["agent_type"] = ""
+    if agent == "codex" and event.get("tool_name") == "collaborationspawn_agent":  # in Claude's words: "Subagent: helfer"
+        task = event.get("tool_input") if isinstance(event.get("tool_input"), dict) else {}
+        event.update(tool_name="Agent", tool_input={"description": str(task.get("task_name") or "")})
 
     found = {}
 
@@ -940,6 +991,8 @@ def handle_event(event, agent="claude"):
         record.update(place)
         if fields.pop("start", False) or (fields.get("state") == "working" and not record.get("since")):
             record["since"] = now
+        if fields.get("state") == "needs" and record.get("state") != "needs":
+            record["waits_since"] = now  # since when it waits for the user (#547)
         record.update(cwd=event.get("cwd", record.get("cwd", "")), updated=now, **fields)
         sessions[session_id] = record
 
@@ -955,27 +1008,41 @@ def handle_event(event, agent="claude"):
             update(sessions, **({} if keep else {"state": "idle", "detail": "", "running": []}))
             if not keep:
                 sessions[session_id].pop("steps", None)
+                sessions[session_id].pop("question", None)
         locked_update(start)
     elif name == "UserPromptSubmit":
         prompt = shorten(" ".join(str(event.get("prompt", "")).split()), 120)
         # Harness messages (<task-notification> …) are not what the user asked for.
-        extra = {"prompt": prompt} if prompt and not prompt.startswith("<") else {}
+        extra = {"prompt": prompt, "reply": ""} if prompt and not prompt.startswith("<") else {}
 
         def prompted(sessions):
-            update(sessions, state="working", start=True, detail="", error=False,
-                   error_text="", running=[], last=[], trail=[], **extra)
+            # Background work that ended starts the next round (<task-notification>): it goes on (#549).
+            goes_on = not extra and (sessions.get(session_id) or {}).get("state") == "pending"
+            # Codex's subagents that still run stay (#551).
+            live = [x for x in (sessions.get(session_id) or {}).get("last") or [] if x.get("live")]
+            update(sessions, state="working", start=not goes_on, detail="", error=False,
+                   error_text="", running=[], last=live, trail=[], **extra)
+            sessions[session_id].pop("question", None)  # the prompt is the answer
             steps = sessions[session_id].get("steps") or {}
             if steps.get("done", 0) >= steps.get("total", 0):  # all done: the new task starts without a list
                 sessions[session_id].pop("steps", None)
         locked_update(prompted)
     elif name in ("PreToolUse", "Invocation"):
+        tool = event.get("tool_name")
+
         def begin(sessions):
             # Agents without a prompt event: the first sign of work starts the round.
             if name == "Invocation" or OTHER_AGENTS.get(agent, {}).get("no_prompt"):
                 if (sessions.get(session_id) or {}).get("state") in (None, "idle", "done", "interrupted"):
                     update(sessions, state="working", start=True, detail="", error=False, error_text="", running=[],
                            last=[], trail=[])
-            if name == "PreToolUse":
+            if name == "PreToolUse" and agent == "codex" and tool in CODEX_QUESTIONS:
+                question = codex_question(event.get("tool_input"))
+                if tool == "request_user_input":  # it waits in Codex's window
+                    update(sessions, state="needs", tool="AskUserQuestion", detail=question)
+                else:
+                    update(sessions, question=question)
+            elif name == "PreToolUse":
                 tool_started(sessions, event, update)
         locked_update(begin)
     elif name in ("PostToolUse", "PostToolUseFailure"):
@@ -984,18 +1051,46 @@ def handle_event(event, agent="claude"):
         error = name == "StopFailure"
         text = error_text(event.get("error")) if error else ""
         newer = []
+        # Claude: subagents still running in the background; the agent goes on when they end (#549).
+        # A shell there (a dev server) may run for ever: it does not hold the round (#552).
+        tasks = event.get("background_tasks") if isinstance(event.get("background_tasks"), list) else []
+        background = [True] if any(isinstance(x, dict) and x.get("status") == "running" and x.get("type") == "subagent"
+                                   for x in tasks) else []
+        # Its last words, private like the prompt: not kept at all with "Verlauf: ohne Text".
+        reply = last_sentence(event.get("last_assistant_message")) if buddy.history_mode() != "noText" else ""
+        # They end with a question: it asks the user (#552); without text only that it asks.
+        asks = not error and ends_with_question(event.get("last_assistant_message"))
 
         def stop(sessions):
+            record = sessions.get(session_id) or {}
             # Async: the next prompt's UserPromptSubmit may have got here first.
-            if float((sessions.get(session_id) or {}).get("since") or 0) > now:
+            if float(record.get("since") or 0) > now:
                 newer.append(True)
+                return
+            # Codex: subagents that still run (#551); a question it asked waits for the next prompt.
+            asked = record.pop("question", "")
+            if any(x.get("live") for x in record.get("last") or []):
+                background.append(True)
+            if asked or (asks and not background):
+                newer.append(True)  # no "fertig": it asks
+                update(sessions, state="needs", tool="AskUserQuestion", detail=asked or reply, error=error,
+                       error_text=text, running=[], reply=reply)
             else:
-                update(sessions, state="done", detail="", error=error, error_text=text, running=[])
+                update(sessions, state="pending" if background else "done", detail="", error=error,
+                       error_text=text, running=[], reply=reply)
         locked_update(stop)
-        if not newer:
+        if not newer and not background:
             report_done(session_id, text if error else "")
+    elif name == "SubagentStart":  # Codex: the subagent shows from its start until SubagentStop (#551)
+        def came(sessions):
+            if session_id in sessions and event.get("agent_id"):
+                step = {"tool": "", "detail": "", "agent": event.get("agent_type") or "Subagent",
+                        "aid": str(event["agent_id"]), "at": now, "live": True}
+                sessions[session_id]["last"] = ((sessions[session_id].get("last") or []) + [step])[-RUNNING_MAX:]
+        locked_update(came)
     elif name == "SubagentStop":  # its steps leave the overview's "Subagents" line (#403)
         gone = str(event.get("agent_id") or "")
+        ended = []
 
         def left(sessions):
             record = sessions.get(session_id)
@@ -1003,9 +1098,19 @@ def handle_event(event, agent="claude"):
                 return
             for key in ("running", "last"):
                 record[key] = [x for x in record.get(key) or [] if x.get("aid") != gone]
+            # Codex's round ended while it ran: with the last one the session is done (#551).
+            if record.get("state") == "pending" and agent == "codex" and not any(x.get("live") for x in record["last"]):
+                update(sessions, state="done")
+                ended.append(True)
         locked_update(left)
-    elif name == "Interrupt":  # Codex: the user pressed Escape; the next prompt goes on
-        locked_update(lambda s: update(s, state="interrupted", detail="", running=[]))
+        if ended:
+            report_done(session_id, "")
+    elif name == "Interrupt":  # Escape (Codex; Claude since 2.1.335): the next prompt goes on
+        def interrupted(sessions):
+            # Async: the next prompt's UserPromptSubmit may have got here first.
+            if float((sessions.get(session_id) or {}).get("since") or 0) <= now:
+                update(sessions, state="interrupted", detail="", running=[])
+        locked_update(interrupted)
     elif name == "Answered":  # Crush: the user answered in the terminal
         def answered(sessions):
             if (sessions.get(session_id) or {}).get("state") == "needs":
@@ -1017,7 +1122,12 @@ def handle_event(event, agent="claude"):
         kind = event.get("notification_type", "")
         message = event.get("message", "")
         if kind == "idle_prompt":
-            locked_update(lambda s: update(s, state="done", detail=""))
+            def idle(sessions):
+                record = sessions.get(session_id) or {}
+                # Background work runs on; a question it ended its round with still waits (#552).
+                if record.get("state") != "pending" and (record.get("state"), record.get("tool")) != ("needs", "AskUserQuestion"):
+                    update(sessions, state="done", detail="")
+            locked_update(idle)
         elif kind in ("permission_prompt", "elicitation_dialog", "agent_needs_input"):
             def ask(sessions):
                 # A hook already listed what is asked; the notification only
@@ -1031,7 +1141,20 @@ def handle_event(event, agent="claude"):
                 update(sessions, state="needs", **({} if keep else {"tool": "", "detail": detail}))
             locked_update(ask)
     elif name == "PermissionRequest":
-        handle_permission(event, update)
+        handle_permission(event, update, agent)
+
+
+# Codex's questions (#551), see the top.
+CODEX_QUESTIONS = ("request_user_input", "request_user_input_async")
+
+
+def codex_question(tool_input):
+    """The first question Codex asks (request_user_input: "question",
+    request_user_input_async: "title"), one line."""
+    questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
+    first = questions[0] if isinstance(questions, list) and questions and isinstance(questions[0], dict) else {}
+    text = first.get("question") or first.get("title")
+    return shorten(" ".join(text.split()), 300) if isinstance(text, str) else ""
 
 
 def notification_detail(kind, message):
@@ -1053,6 +1176,8 @@ def tool_started(sessions, event, update):
     tool_id = str(event.get("tool_use_id") or "")
     record = sessions.get(event["session_id"]) or {}
     if tool in ("AskUserQuestion", "ExitPlanMode") or (tool_id and tool_id in (record.get("ended") or [])):
+        return
+    if event.get("review_only") is True:  # Codex: a recorded review, it does not run and no PostToolUse follows (#552)
         return
     entry = {"id": tool_id, "tool": tool, "detail": summarize(tool, event.get("tool_input")),
              "at": time.time(), "agent": event.get("agent_type") or ("Subagent" if event.get("agent_id") else "")}
@@ -1091,20 +1216,24 @@ def tool_ended(sessions, event, update):
         if done.get("aid"):
             step["aid"] = str(done["aid"])
         # … and the session's last few steps, for the overview's row when unfolded (#403)
-        fields["trail"] = ((record.get("trail") or []) + [dict(step)])[-TRAIL_MAX:]
+        # a step that failed shows so there (not one the user stopped)
+        failed = event.get("hook_event_name") == "PostToolUseFailure" and event.get("is_interrupt") is not True
+        fields["trail"] = ((record.get("trail") or []) + [dict(step, **({"failed": True} if failed else {}))])[-TRAIL_MAX:]
         step["at"] = time.time()
         same = (step["agent"], step.get("aid"))
+        if any(x.get("live") for x in record.get("last") or [] if (x.get("agent"), x.get("aid")) == same):
+            step["live"] = True  # a Codex subagent stays until its SubagentStop (#551)
         fields["last"] = ([x for x in record.get("last") or [] if (x.get("agent"), x.get("aid")) != same]
                           + [step])[-RUNNING_MAX:]
     if tool_id and not any(r.get("id") == tool_id for r in running):
         fields["ended"] = ((record.get("ended") or []) + [tool_id])[-20:]
-    if record.get("state") in ("done", "idle", "interrupted"):
+    if record.get("state") in ("done", "pending", "idle", "interrupted"):
         update(sessions, **fields)
     else:
         update(sessions, state="working", detail="", **fields)
 
 
-def handle_permission(event, update):
+def handle_permission(event, update, agent="claude"):
     session_id = event["session_id"]
     tool = event.get("tool_name", "")
     tool_input = event.get("tool_input")
@@ -1148,6 +1277,13 @@ def handle_permission(event, update):
         record = sessions[session_id]
         record["requests"] = [r for r in record.get("requests") or [] if r.get("id") != request_id] + [request]
 
+    def hold():  # the island's countdown follows
+        def longer(sessions):
+            for r in (sessions.get(session_id) or {}).get("requests") or []:
+                if r.get("id") == request_id:
+                    r.update(until=r["until"] - r["wait"] + WAIT_READ_SECONDS, wait=WAIT_READ_SECONDS)
+        locked_update(longer)
+
     result = None
     # Claude ends a hook it no longer needs (Escape, its timeout) with a
     # signal; the finally below then still takes the request off the list.
@@ -1155,8 +1291,8 @@ def handle_permission(event, update):
         signal.signal(sig, lambda *_: sys.exit(0))
     try:
         locked_update(ask)
-        decision = wait_for_decision(request_id, wait)
-        result = decision_result(kind, decision, tool_input, suggestions)
+        decision = wait_for_decision(request_id, wait, hold if kind == "permission" else None)
+        result = decision_result(kind, decision, tool_input, suggestions, agent)
     finally:
         def remove(sessions):
             record = sessions.get(session_id)
@@ -1259,7 +1395,8 @@ def report_done(session_id, error):
         # Only the hook can ask Orca which pane is showing; the island cannot.
         if session_in_view(record):
             args.append("--watched")
-    quoted = t("quote", text=prompt) if prompt else ""
+    reply = record.get("reply", "") if buddy.history_mode() != "noText" else ""
+    quoted = reply or (t("quote", text=prompt) if prompt else "")  # its last words, else the task (#549)
     if quoted:
         args.append("--private")
     title = f"{name}: {error}" if error else t("done.title", name=name, took=took)
@@ -1347,6 +1484,49 @@ def prune():
                 os.remove(path)
     except OSError:
         pass
+    remind(now)
+
+
+def reminder_due(record, now):
+    """The session has waited for the user REMIND_AFTER seconds or more, no
+    pop-up of the island shows its request any more, and this wait brought no
+    reminder yet."""
+    try:
+        since = float(record.get("waits_since") or 0)
+        live = any(float(r.get("until") or 0) > now for r in record.get("requests") or [])
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return (record.get("state") == "needs" and since > 0 and now - since >= REMIND_AFTER
+            and not live and record.get("reminded") != record.get("waits_since"))
+
+
+def remind(now):
+    """One pop-up per wait (#547): "Claude wartet seit 5 min auf dich", with
+    "Zum Fenster". Not when its terminal is in view (then the user saw it);
+    the island leaves it out in the Ruhemodus and while sharing."""
+    if buddy.config().get("remindWaiting") is False:
+        return
+    due = []
+
+    def mark(sessions):
+        for sid, record in sessions.items():
+            if isinstance(record, dict) and reminder_due(record, now):
+                record["reminded"] = record["waits_since"]
+                due.append((sid, dict(record)))
+    locked_update(mark)
+    for sid, record in due:
+        if session_in_view(record):
+            continue
+        agent = record.get("agent") if record.get("agent") in AGENT_NAMES else "claude"
+        name = os.path.basename(str(record.get("cwd", "")).rstrip("/")) or AGENT_NAMES[agent]
+        tool, detail = str(record.get("tool") or ""), str(record.get("detail") or "")
+        what = (f"{tool}: {detail}" if tool and tool != "AskUserQuestion" else detail) if buddy.history_mode() != "noText" else ""
+        buddy.say(t("remind.title", agent=AGENT_NAMES[agent], minutes=round((now - float(record["waits_since"])) / 60)),
+                  t("remind.body", name=name, what=what) if what else name,
+                  source=agent, key=f"remind-{sid}-{int(float(record['waits_since']))}",
+                  window=str(record.get("window") or ""), orca=record.get("orca") is True,
+                  orca_terminal=str(record.get("orca_terminal") or ""), orca_pane=str(record.get("orca_pane") or ""),
+                  private=bool(what), action="orca" if record.get("orca") is True else "window", popup_only=True)
 
 
 def end_session(session_id):
@@ -1429,12 +1609,13 @@ def main():
     args = sys.argv[1:]
     if args[:1] == ["--prune"]:
         prune()
-    elif args[:1] == ["--decide"] and len(args) == 4 and args[3] in ("allow", "always", "deny", "auto"):
+    elif args[:1] == ["--decide"] and len(args) == 4 and args[3] in ("allow", "always", "deny", "auto", "hold", "stop"):
         decide(args[1], args[2], {"decision": args[3]})
     # The user's words (plan feedback, answers, a terminal command) come on
     # stdin, never as arguments: other users can read /proc/*/cmdline (#219).
-    elif args[:1] == ["--decide"] and len(args) == 4 and args[3] == "revise":
-        decide(args[1], args[2], {"decision": "revise", "text": sys.stdin.read()[:4000]})
+    elif args[:1] == ["--decide"] and len(args) == 4 and args[3] in ("revise", "reason", "reason-stop"):
+        word = {"reason": "deny", "reason-stop": "stop"}.get(args[3], args[3])
+        decide(args[1], args[2], {"decision": word, "text": sys.stdin.read()[:4000]})
     elif args[:1] == ["--decide"] and len(args) == 3 and args[2] == "focus":
         decide(args[1], "*", {"decision": "focus"})
     elif args[:1] == ["--answer"] and len(args) == 3:

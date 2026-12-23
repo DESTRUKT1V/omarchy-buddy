@@ -128,6 +128,9 @@ EVENTS = {
     "SessionEnd": {"timeout": 5},
     "PermissionRequest": {"timeout": 310},
 }
+# Escape as an event (Interrupt) since Claude Code 2.1.335; older versions
+# warn about an unknown event at every start, so only from there on.
+INTERRUPT_SINCE = (2, 1, 335)
 # Codex has no Notification, StopFailure or PermissionDenied, but Interrupt
 # (Escape); it runs SessionEnd and Interrupt for 3 s at most.
 CODEX_EVENTS = {
@@ -140,6 +143,10 @@ CODEX_EVENTS = {
     "SessionEnd": {"timeout": 3},
     "PermissionRequest": {"timeout": 310},
 }
+# Codex's subagents say when they start and end; checked live with 0.179.0
+# (tests/record-codex-events), so only from there on (#551).
+CODEX_SUBAGENTS_SINCE = (0, 179, 0)
+CODEX_SUBAGENTS = {"SubagentStart": {"async": True}, "SubagentStop": {"async": True}}
 # Further agents: name, folder, file, events and the file's form: "groups"
 # (Claude's: {"hooks": {event: [{"hooks": [{"type": "command", "command": …}]}]}}),
 # "flat" (Crush: {"hooks": {event: [{"command": …}]}}) or "own" (Copilot
@@ -361,10 +368,22 @@ def place_ours(hooks, events, command):
             hooks[event].append({"hooks": [{"type": "command", "command": command, **options}]})
 
 
+def version(program):
+    """The installed Claude Code's (Codex's) version as (2, 1, 353), () if unknown."""
+    try:
+        out = subprocess.run([program, "--version"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ()
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", out)  # "2.1.353 (Claude Code)", "codex-cli 0.179.0"
+    return tuple(map(int, m.groups())) if m else ()
+
+
 def claude_hooks(settings, remove):
     """settings.json with our hooks (or without)."""
     hooks = settings.setdefault("hooks", {})
-    place_ours(hooks, None if remove else EVENTS, guarded(HOOK))
+    events = None if remove else \
+        dict(EVENTS, **({"Interrupt": {"async": True}} if version("claude") >= INTERRUPT_SINCE else {}))
+    place_ours(hooks, events, guarded(HOOK))
     if not hooks:
         del settings["hooks"]
 
@@ -518,7 +537,9 @@ def codex_change(config, text, remove):
                 if isinstance(g, dict) and isinstance(g.get("hooks"), list)
                 for hi, h in enumerate(g["hooks"]) if isinstance(h, dict)]
     before = handlers()  # kept alive: compared by identity
-    place_ours(hooks, None if remove else CODEX_EVENTS, guarded(HOOK, arg="--codex"))
+    events = None if remove else \
+        dict(CODEX_EVENTS, **(CODEX_SUBAGENTS if version("codex") >= CODEX_SUBAGENTS_SINCE else {}))
+    place_ours(hooks, events, guarded(HOOK, arg="--codex"))
     rename = {}
     for event, gi, hi, h in handlers():
         was = next(((ogi, ohi) for e, ogi, ohi, o in before if o is h and e == event), (gi, hi))

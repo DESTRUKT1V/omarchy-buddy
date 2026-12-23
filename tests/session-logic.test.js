@@ -113,6 +113,10 @@ test("Texte: Zeile unter der Sitzung und Kurztext der Rückfrage", () => {
   assert.equal(L.askText({ request: request("1", 0, { tool: "Edit", detail: "a.txt" }) }), "Edit: a.txt")
   assert.equal(L.askText({ request: null, session: session({ detail: "Claude needs your permission" }) }), "Claude needs your permission")
   assert.equal(L.askText({ request: null, session: session({}) }), "")
+  // #551: eine Frage im Fenster des Agents (Codex) heißt „fragt dich“, ohne Werkzeugnamen davor
+  const inWindow = { request: null, session: session({ tool: "AskUserQuestion", detail: "Welche Farbe?" }) }
+  assert.deepEqual([L.askLabel(inWindow, "de"), L.askText(inWindow, "de")], ["fragt dich", "Welche Farbe?"])
+  assert.equal(L.askLabel({ request: null, session: session({ tool: "Bash", detail: "ls" }) }, "de"), "braucht dich")
 })
 
 test("Übergänge: Änderung und frisch fertig", () => {
@@ -194,7 +198,7 @@ test("Laufband: Werkzeug in Worten, neuestes, mehrere Sitzungen", () => {
   assert.equal(L.ticker([session({ state: "done" })], NOW), "")
   assert.equal(L.currentTool(session({ state: "needs", running: a.running, requests: [request("r", NOW + 5)] }), NOW), null)
   assert.deepEqual(L.parseSessions(JSON.stringify({ s: { state: "working", running: [{ id: "t", tool: "Bash", at: 3 }] } }))[0].running,
-                   [{ id: "t", tool: "Bash", detail: "", agent: "", aid: "", at: 3, timeout: 0 }])
+                   [{ id: "t", tool: "Bash", detail: "", agent: "", aid: "", at: 3, timeout: 0, failed: false, live: false }])
 })
 
 test("Nutzung: Kontext je Sitzung (die Limits zeigt Omarchys Agents-Panel)", () => {
@@ -538,11 +542,11 @@ test("Kontext: wer fragt und seit wann, Aufgabe, letzter Schritt; ohne Angabe ke
   const perm = askOf("a", "1", { agent: "claude", since: NOW - 250, prompt: "Kreis bauen", req: { kind: "permission", agent: "Explore" },
                                  last: [{ tool: "Bash", detail: "npm test", agent: "" }, { tool: "Read", detail: "/x/shell/Pager.qml", agent: "Explore" }] })
   const whoText = (ask, now, lang, usage) => { const w = L.askWho(ask, now, lang, usage); return w.who + w.since + w.context }
-  assert.equal(whoText(perm, NOW, "de"), "Claude · Subagent Explore · arbeitet seit 4 min")
-  assert.equal(whoText(perm, NOW - 220, "en"), "Claude · subagent Explore · working for 30 s")
+  assert.equal(whoText(perm, NOW, "de"), "Claude · Subagent Explore · wartet seit 10 s", "#547: auch eine Freigabe sagt, seit wann sie wartet")
+  assert.equal(whoText(perm, NOW + 70, "en"), "Claude · subagent Explore · waiting for 1 min")
   // #399: der Füllstand immer, wo er bekannt ist; hervorgehoben ab der Schwelle der Sitzungszeile
   const usage = pct => L.parseUsage(JSON.stringify({ sessions: { a: { context: pct } } }))
-  assert.deepEqual(L.askWho(perm, NOW, "de", usage(34.4)), { who: "Claude · Subagent Explore", since: " · arbeitet seit 4 min", context: " · Kontext 34 %", warn: false })
+  assert.deepEqual(L.askWho(perm, NOW, "de", usage(34.4)), { who: "Claude · Subagent Explore", since: " · wartet seit 10 s", context: " · Kontext 34 %", warn: false })
   assert.equal(L.askWho(perm, NOW, "en", usage(59)).warn, false)
   assert.deepEqual([L.askWho(perm, NOW, "en", usage(60)).context, L.askWho(perm, NOW, "en", usage(60)).warn], [" · Context 60%", true])
   assert.equal(L.contextNote(usage(60), { id: "a" }, "de").warn, true, "dieselbe Schwelle wie die Zeile unter „Agents“")
@@ -555,12 +559,48 @@ test("Kontext: wer fragt und seit wann, Aufgabe, letzter Schritt; ohne Angabe ke
   assert.equal(whoText(question, NOW, "de"), "Codex · Hauptsitzung · wartet seit 1 min")
   assert.equal(L.askTask(question, "de"), "")
   assert.equal(L.askLast(question, "de"), "", "nur ein Subagent hat etwas getan: keine Zeile für die Hauptsitzung")
-  assert.equal(whoText(askOf("c", "3", { req: { kind: "permission", agent: "Subagent" } }), NOW, "de"), "Claude · Subagent", "ohne Rundenbeginn keine Zeit")
+  assert.equal(whoText(askOf("c", "", { updated: 0 }), NOW, "de"), "Claude", "ohne Zeitangabe keine Zeit")
+  assert.equal(whoText(askOf("e", "", { updated: NOW - 20, waitsSince: NOW - 400 }), NOW, "de"), "Claude · wartet seit 6 min",
+               "#547: ab dem Beginn des Wartens, nicht ab dem Ende des Countdowns")
   const terminal = askOf("d", "", { updated: NOW - 20, last: [{ tool: "Bash", detail: "ls", agent: "" }, { tool: "Grep", detail: "x", agent: "Plan" }] })
   assert.equal(whoText(terminal, NOW, "de"), "Claude · wartet seit 20 s", "im Terminal: wer dort fragt, weiß die Insel nicht")
   assert.equal(L.askLast(terminal, "en"), "last: searches x")
   assert.deepEqual(L.parseSessions(JSON.stringify({ a: { last: [{ tool: "Bash", detail: "ls" }] } }))[0].last.map(s => s.tool + s.agent), ["Bash"])
   assert.deepEqual(L.parseSessions("{\"a\": {}}")[0].last, [])
+  assert.deepEqual(L.parseSessions(JSON.stringify({ a: { waits_since: 7 }, b: {} })).map(s => s.waitsSince).sort(), [0, 7])
+  const asked = session({ state: "needs", updated: NOW - 200, waitsSince: NOW - 290 })
+  assert.equal(L.restText(asked, NOW, "de").text, "wartet vielleicht seit 4 min im Terminal")
+  assert.equal(L.restText(Object.assign({}, asked, { waitsSince: 0 }), NOW, "de").text, "wartet vielleicht im Terminal", "Eintrag von vor #547")
+  const asks = Object.assign({}, asked, { tool: "AskUserQuestion", detail: "Soll ich mergen?" })
+  assert.equal(L.restText(asks, NOW, "de").text, "fragt dich seit 4 min", "#553: eine Frage wartet sicher")
+  assert.equal(L.restText(asks, NOW, "en").text, "asking you for 4 min")
+  assert.equal(L.restText(Object.assign({}, asks, { waitsSince: NOW - 30 }), NOW, "de").text, "fragt dich", "vor der ersten Minute ohne Zeit")
+  assert.equal(L.restText(Object.assign({}, asks, { waitsSince: 0 }), NOW, "en").text, "asking you")
+  assert.equal(L.restDetail(asks, NOW, "de"), "Soll ich mergen?")
+  assert.equal(L.restDetail(Object.assign({}, asks, { detail: "Alles gebaut und getestet. Soll ich mergen?" }), NOW, "de"), "Soll ich mergen?",
+               "#555: die Zeile zeigt nur den Fragesatz")
+  assert.equal(L.restDetail(Object.assign({}, asked, { tool: "Bash", detail: "Fertig. Weiter?" }), NOW, "de"), "Bash: Fertig. Weiter?",
+               "Terminal-Abfragen bleiben ganz")
+  assert.equal(L.restText(Object.assign({}, asked, { tool: "Bash" }), NOW, "en").text, "may be waiting in the terminal for 4 min", "Terminal-Abfrage bleibt „vielleicht“")
+})
+
+test("#555: nur der letzte Fragesatz", () => {
+  const q = L.lastQuestion
+  assert.equal(q("Alles gebaut und getestet. Soll ich mergen?"), "Soll ich mergen?")
+  assert.equal(q("Soll ich mergen?"), "Soll ich mergen?")
+  assert.equal(q("Erledigt! Läuft alles? Soll ich mergen?"), "Soll ich mergen?", "nur der letzte von mehreren Sätzen")
+  assert.equal(q("Fertig. Soll ich „main“ pushen?"), "Soll ich „main“ pushen?")
+  assert.equal(q("Er schrieb „Fertig.“ Soll ich mergen?"), "Soll ich mergen?", "Satzende mit Anführungszeichen")
+  assert.equal(q("Fertig. „Soll ich mergen?“"), "„Soll ich mergen?“", "Frage in Anführungszeichen")
+  assert.equal(q("Tests grün. Soll ich mergen? 🚀"), "Soll ich mergen? 🚀")
+  assert.equal(q("Fertig. Soll ich z. B. die Doku ergänzen?"), "Soll ich z. B. die Doku ergänzen?")
+  assert.equal(q("Fertig. Soll ich ggf. Tests ergänzen?"), "Soll ich ggf. Tests ergänzen?", "bekannte Abkürzung vor Großbuchstaben")
+  assert.equal(q("Fertig. Soll ich ggfs. mergen?"), "Soll ich ggfs. mergen?", "unbekannte Abkürzung: klein geht es weiter")
+  assert.equal(q("Gebaut z. B. für Codex. Soll ich mergen?"), "Soll ich mergen?")
+  assert.equal(q("…und getestet. Soll ich mergen?"), "Soll ich mergen?", "gekürzter Text")
+  assert.equal(q("…soll ich mergen?"), "…soll ich mergen?", "ohne Satzende der ganze Text")
+  assert.equal(q("Fertig. Soll ich mergen? Oder lieber…"), "Fertig. Soll ich mergen? Oder lieber…", "endet nicht mit Frage: ganz")
+  assert.equal(q(""), "")
 })
 
 test("Bestätigung nach der Antwort", () => {
@@ -568,6 +608,15 @@ test("Bestätigung nach der Antwort", () => {
   assert.deepEqual([say("permission", "allow"), say("permission", "always"), say("permission", "deny")], ["Erlaubt", "Immer erlaubt", "Abgelehnt"])
   assert.deepEqual([say("question", "answer"), say("plan", "auto"), say("plan", "allow"), say("plan", "revise")],
                    ["Beantwortet", "Freigegeben", "Freigegeben", "Zurückgegeben"])
+})
+
+test("Mit Grund ablehnen und stoppen: nur Claude, nur Freigaben (#548)", () => {
+  const say = (decision) => require("./lib/load").load("Strings.js").tl("de", L.confirmKey("permission", decision))
+  assert.equal(say("stop"), "Abgelehnt und gestoppt")
+  assert.equal(L.denyWithWords({ agent: "claude" }, { kind: "permission" }), true)
+  assert.equal(L.denyWithWords({ agent: "codex" }, { kind: "permission" }), false)
+  assert.equal(L.denyWithWords({ agent: "claude" }, { kind: "plan" }), false)
+  assert.equal(L.denyWithWords({ agent: "claude" }, null), false)
 })
 
 test("Wischen: waagerecht ab der Schwelle einmal, dann Ruhe; senkrecht gehört der Frage", () => {
@@ -660,7 +709,7 @@ test("Übersicht: lange Liste faltet die Ruhenden ab der 8. Zeile, Projekt für 
 })
 
 test("Aufgabe in einer Zeile: erster Satz, der Vorspann bleibt", () => {
-  assert.equal(L.taskShort("Karte #403 (vk Projekt 8): vk show 403, vk start 403. Kevin kann in der großen Ansicht nicht folgen: …"),
+  assert.equal(L.taskShort("Karte #403 (vk Projekt 8): vk show 403, vk start 403. Alice kann in der großen Ansicht nicht folgen: …"),
                "Karte #403 (vk Projekt 8): vk show 403, vk start 403.")
   assert.equal(L.taskShort("Hi. Räum bitte die Tests auf! Danach den Rest."), "Hi. Räum bitte die Tests auf!")
   assert.equal(L.taskShort("Nimm z. B. die Version 1.3.3 und bau sie in den Stand ein. Dann testen."), "Nimm z. B. die Version 1.3.3 und bau sie in den Stand ein.")
@@ -696,6 +745,14 @@ test("jetzt-Zeile und Subagents: je Subagent der laufende, sonst der letzte Schr
   assert.equal(L.subagentsText(at("a", "working"), NOW, "de"), "")
   // Agents ohne agent_id und ohne Zeit (alte Aufzeichnung): je Name einer
   assert.equal(L.subagents(at("a", "working", { last: [{ tool: "Read", detail: "x", agent: "Explore", aid: "", at: 0 }] }), NOW).length, 1)
+  // #551: Codex sagt, wann ein Subagent startet: ab da sichtbar, auch lange still, bis er endet
+  const started = L.parseSessions(JSON.stringify({ a: { state: "working", updated: NOW,
+    last: [{ tool: "", detail: "", agent: "Subagent", aid: "c1", at: NOW - 600, live: true }] } }))[0]
+  assert.equal(L.subagentsText(started, NOW, "de"), "1 Subagent: Subagent überlegt …")
+  assert.equal(L.subagentsText(started, NOW, "en"), "1 subagent: subagent thinking …")
+  assert.equal(L.askLast({ session: started, request: null }, "de"), "", "gerade gestartet: noch kein letzter Schritt")
+  started.last[0].live = false
+  assert.equal(L.subagentsText(started, NOW, "de"), "", "ohne Start-Meldung nach 180 s still: weg")
 })
 
 test("Aufgeklappt: die letzten fünf Schritte, neuester zuerst, Subagents kenntlich", () => {
@@ -704,6 +761,10 @@ test("Aufgeklappt: die letzten fünf Schritte, neuester zuerst, Subagents kenntl
   assert.deepEqual(L.trailLines(at("a", "done", { trail: trail }), "de"),
                    ["$ schritt 7", "Explore $ schritt 6", "$ schritt 5", "$ schritt 4", "$ schritt 3"])
   assert.deepEqual(L.trailLines(at("a", "done"), "de"), [])
+  const failed = L.parseSessions(JSON.stringify({ a: { trail: [{ tool: "Bash", detail: "cat fehlt.txt", agent: "", failed: true },
+                                                               { tool: "Bash", detail: "ls", agent: "" }] } }))[0]
+  assert.deepEqual(L.trailLines(failed, "de"), ["$ ls", "fehlgeschlagen: $ cat fehlt.txt"], "#546: fehlgeschlagen vorn, nicht abgeschnitten")
+  assert.deepEqual(L.trailLines(failed, "en"), ["$ ls", "failed: $ cat fehlt.txt"])
   assert.deepEqual(L.parseSessions(JSON.stringify({ a: { trail: [{ tool: "Read", detail: "/x/a", agent: "Plan", aid: "p" }] } }))[0].trail.map(x => x.agent + x.aid), ["Planp"])
 })
 
@@ -722,7 +783,22 @@ test("Kopfzeilen: arbeitet seit, ruht seit, Fehler bleibt deutlich", () => {
   assert.equal(L.restDetail(at("a", "needs", { updated: NOW - 300, tool: "Bash", detail: "rm x", prompt: "egal" }), NOW, "de"), "Bash: rm x")
   assert.equal(L.restDetail(at("a", "done", { prompt: "Karte #400 (vk Projekt 8): vk show 400. Und mehr." }), NOW, "de"), "„Karte #400 (vk Projekt 8): vk show 400.“")
   assert.equal(L.restDetail(at("a", "done"), NOW, "de"), "")
+  assert.equal(rest("pending", { updated: NOW - 3000 }).text, "wartet auf Hintergrundarbeit", "verblasst nicht wie „fertig“ (#549)")
+  assert.equal(L.restDetail(at("a", "done", { prompt: "Aufgabe.", reply: "Soll ich weitermachen?" }), NOW, "de"), "Antwort: Soll ich weitermachen?")
+  assert.equal(L.restDetail(at("a", "pending", { reply: "Läuft." }), NOW, "en"), "Reply: Läuft.")
   const row = L.overview([tree("x", "done", "karte-1"), at("y", "done")], NOW, {}, false, "de").items[2]
   assert.equal(L.rowLabel(row, "fertig seit 3 min", false, "de"), "karte-1, Claude · Worktree, fertig seit 3 min, zugeklappt")
   assert.equal(L.rowLabel(row, "done", true, "en"), "karte-1, Claude · Worktree, done, expanded")
+})
+
+test("Übersicht: ruhend mit roten Checks zählt als „braucht dich“ (#550)", () => {
+  const P = require("./lib/load").load("PrLogic.js")
+  const list = [tree("rot", "done", "karte-1"), tree("gruen", "done", "karte-2"), tree("arbeitet", "working", "karte-3")]
+  const prs = { [REPO + "\nkarte-1"]: { number: 1, url: "", state: "open", checks: "fail" },
+                [REPO + "\nkarte-2"]: { number: 2, url: "", state: "open", checks: "pass" },
+                [REPO + "\nkarte-3"]: { number: 3, url: "", state: "open", checks: "fail" } }
+  assert.equal(L.overview(list, NOW, {}, false, "de", prs).summary, "1 arbeitet, 1× braucht dich, 1 ruht")
+  assert.equal(L.overview(list, NOW, {}, false, "en", prs).resting, 1)
+  assert.equal(L.overview(list, NOW, {}, false, "de").summary, "1 arbeitet, 2 ruhen", "ohne PR-Daten wie bisher")
+  assert.equal(P.needsYou(prs[REPO + "\nkarte-3"]), true, "der Arbeitende hat rote Checks, zählt aber als arbeitend")
 })

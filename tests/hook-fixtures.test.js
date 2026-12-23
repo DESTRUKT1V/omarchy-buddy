@@ -133,17 +133,24 @@ test("Felder, die der Hook liest, gibt es noch", () => {
 
 test("Codex-Testdaten vorhanden, Felder wie erwartet", () => {
   const names = new Set(codexEvents.map(e => e.event.hook_event_name))
-  for (const name of ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop", "Interrupt", "SessionEnd"])
+  for (const name of ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop", "Interrupt",
+                      "SessionEnd", "SubagentStart", "SubagentStop"])
     assert.ok(names.has(name), name + " fehlt in tests/fixtures/codex-events")
   for (const { file, event } of codexEvents) {
     assert.equal(typeof event.session_id, "string", file + ": session_id")
     assert.equal(typeof event.cwd, "string", file + ": cwd")
-    if (event.tool_name) assert.equal(typeof event.tool_input.command, "string", file + ": tool_input.command")
+    if (["Bash", "apply_patch"].includes(event.tool_name)) assert.equal(typeof event.tool_input.command, "string", file + ": tool_input.command")
+    // Its questions (#551): request_user_input's "question", request_user_input_async's "title".
+    if (event.tool_name === "request_user_input") assert.equal(typeof event.tool_input.questions[0].question, "string", file + ": question")
+    if (event.tool_name === "request_user_input_async") assert.equal(typeof event.tool_input.questions[0].title, "string", file + ": title")
+    if (/^Subagent/.test(event.hook_event_name)) assert.equal(typeof event.agent_id, "string", file + ": agent_id")
     if (event.hook_event_name === "PreToolUse" || event.hook_event_name === "PostToolUse")
       assert.equal(typeof event.tool_use_id, "string", file + ": tool_use_id")
   }
   const tools = new Set(codexEvents.filter(e => e.event.hook_event_name === "PermissionRequest").map(e => e.event.tool_name))
   for (const tool of ["Bash", "apply_patch"]) assert.ok(tools.has(tool), tool + "-Anfrage fehlt")
+  const used = new Set(codexEvents.filter(e => e.event.hook_event_name === "PreToolUse").map(e => e.event.tool_name))
+  for (const tool of ["request_user_input", "request_user_input_async"]) assert.ok(used.has(tool), tool + " fehlt")
 })
 
 for (const [agent, list, args] of [["claude", events, []], ["codex", codexEvents, ["--codex"]]])
@@ -202,13 +209,38 @@ test("Der Hook verarbeitet die Sitzung von Anfang bis Ende (" + agent + ")", asy
         }
       } else if (name === "PreToolUse") {
         const ids = (s.running || []).map(r => r.id)
-        if (["AskUserQuestion", "ExitPlanMode"].includes(event.tool_name)) assert.ok(!ids.includes(event.tool_use_id))
+        if (["AskUserQuestion", "ExitPlanMode", "request_user_input", "request_user_input_async"].includes(event.tool_name))
+          assert.ok(!ids.includes(event.tool_use_id))
         else assert.ok(ids.includes(event.tool_use_id), "läuft")
+        // Codex's question in plan mode waits in its window: it asks at once (#551).
+        if (event.tool_name === "request_user_input") {
+          assert.deepEqual([s.state, s.tool, s.detail], ["needs", "AskUserQuestion", "Welche Farbe?"])
+          const ask = SessionLogic.asks(SessionLogic.parseSessions(fs.readFileSync(STATE, "utf8")), Date.now() / 1000)[0]
+          assert.equal(SessionLogic.askLabel(ask, "de"), "fragt dich")
+          assert.equal(SessionLogic.askText(ask, "de"), "Welche Farbe?")
+        }
+        if (event.tool_name === "request_user_input_async") assert.equal(s.question, "Welche Farbe?")
       } else if (name === "PostToolUse" || name === "PostToolUseFailure") {
-        assert.equal(s.state, "working")
+        // A subagent's step after its session's round ended leaves that as it is.
+        assert.equal(s.state, before.state === "pending" ? "pending" : "working")
         assert.ok(!(s.running || []).some(r => r.id === event.tool_use_id), "läuft nicht mehr")
       }
-      else if (name === "Stop") assert.equal(s.state, "done")
+      // Claude's subagents (Codex's) still running in the background: not done yet (#549, #551, #552);
+      // Codex asked a question in this round, or the agent's last words end with one: it asks now
+      else if (name === "Stop") {
+        const background = (event.background_tasks || []).some(x => x.status === "running" && x.type === "subagent")
+          || (before.last || []).some(x => x.live)
+        assert.equal(s.state, before.question || (!background && /\?\s*$/.test(event.last_assistant_message || "")) ? "needs"
+          : background ? "pending" : "done")
+      }
+      else if (name === "SubagentStart") {
+        assert.ok(s.last.some(x => x.aid === event.agent_id && x.live), "ab dem Start")
+        const shown = SessionLogic.subagentsText(SessionLogic.parseSessions(fs.readFileSync(STATE, "utf8"))[0], Date.now() / 1000 + 3600, "de")
+        assert.equal(shown, "1 Subagent: Subagent überlegt …")
+      } else if (name === "SubagentStop") {
+        assert.ok(!(s.last || []).some(x => x.aid === event.agent_id), "mit seinem Ende weg")
+        if (before.state === "pending" && agent === "codex") assert.equal(s.state, "done")
+      }
       else if (name === "Interrupt") assert.deepEqual([s.state, s.running], ["interrupted", []])
       else if (name === "SessionEnd") assert.equal(s, undefined)
       else assert.deepEqual(s, before, name + " ändert nichts")
@@ -344,7 +376,7 @@ test("Spätes PostToolUse nach Stop und Abbruch mit Escape", () => {
     const s = SessionLogic.parseSessions(fs.readFileSync(STATE, "utf8")).find(x => x.id === sid)
     return SessionLogic.stateOf(s, now)
   }
-  for (const e of [first("UserPromptSubmit"), pre, first("Stop"), post]) send(e, "late")
+  for (const e of [first("UserPromptSubmit"), pre, first("Stop"), post]) send(Object.assign({}, e, { background_tasks: [] }), "late")
   assert.equal(state().late.state, "done", "fertig bleibt fertig")
 
   // Escape while a tool runs: the PreToolUse is the last thing that comes.

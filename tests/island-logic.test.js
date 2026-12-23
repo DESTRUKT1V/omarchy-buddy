@@ -612,3 +612,9 @@ test("#182 Insel dockt an der Leiste unter dem Widget an", () => {
   assert.equal(L.islandX("left", 0, 28, 5, 1300, 300), 33)
   assert.equal(L.islandX("right", 0, 28, 5, 1300, 300), 967)
 })
+
+test("Knopf zum Terminal einer Erinnerung (#547)", () => {
+  assert.equal(L.actionLabel("window", "de"), "Zum Fenster")
+  assert.equal(L.actionLabel("orca", "en"), "To Orca")
+  assert.equal(L.actionCommand("window", "/r", "de"), null, "kein Befehl: Buddy.runAction holt das Fenster")
+})

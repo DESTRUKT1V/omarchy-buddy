@@ -75,12 +75,44 @@ die große Ansicht (Klick auf O-Morchy) zeigt beide Sitzungen.
 
 ## Als GIF oder Video aufnehmen
 
-`omarchy screenrecord` startet und stoppt die Aufnahme (Bereich wählen:
+`omarchy capture screenrecording` startet und stoppt die Aufnahme (Bereich wählen:
 die obere Bildschirmmitte mit Leiste und Insel). Zählt die Aufnahme bei dir
 als Bildschirmteilen, gilt Punkt 3 der Vorbereitung auch hier.
 
 Für das README und die Ankündigung reichen die Schritte 1, 3 und 5,
 zusammen unter 30 Sekunden.
+
+## Clip fürs README (höchstens 10 Sekunden, #542)
+
+Ziel: Eine Rückfrage kommt, ein Klick beantwortet sie. Ersetzt das
+Standbild ganz oben im README (`docs/bilder/clip.webp`).
+
+Vorbereitung wie oben (Ordner, `claude --permission-mode manual`, Terminal
+auf einem anderen Arbeitsbereich), dazu in den Einstellungen Sprache
+**English** und „Beim Bildschirmteilen“ **nichts ändern**: Die Aufnahme
+zählt als Bildschirmteilen, sonst ist die Insel ausgeblendet.
+Ruhemodus aus, keine anderen Agents, keine privaten Mitteilungen offen.
+
+| Zeit | Bild |
+|---|---|
+| 0–2 s | Leiste mit O-Morchy, „Claude is working“, O-Morchy denkt |
+| 2–4 s | O-Morchy hebt die Hand, „Claude needs you“, die Insel öffnet sich mit der Anfrage (z. B. `npm test` oder die neue Datei als Vorschau), Countdown läuft |
+| 4–6 s | Mauszeiger auf **Allow**, Klick |
+| 6–8 s | Insel bestätigt „Allowed“ und schließt, O-Morchy denkt weiter |
+
+Prompt dafür: „Create a file ideas.md with three ideas for a weekend.“
+(fragt verlässlich mit Vorschau). Vorher einmal ohne Aufnahme üben, damit
+die Anfrage nach 2 s kommt.
+
+Aufnehmen: `omarchy capture screenrecording` (noch einmal = Stopp), Bereich obere Bildschirmmitte (Leiste
+und Insel, etwa 640 × 300 px), Start vor dem Prompt, Stopp nach „Allowed“.
+Umwandeln (Video liegt in `~/Videos`):
+
+    ffmpeg -ss 0 -t 10 -i AUFNAHME.mp4 -vf "fps=24,scale=640:-1:flags=lanczos" \
+      -loop 0 -c:v libwebp_anim -quality 75 -an docs/bilder/clip.webp
+
+Ziel unter 2 MB. Im README dann das Standbild unter dem Kommentar durch
+`docs/bilder/clip.webp` ersetzen (GitHub spielt animiertes WebP ab).
 
 ## Danach aufräumen
 

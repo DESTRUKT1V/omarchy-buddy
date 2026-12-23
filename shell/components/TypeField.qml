@@ -8,7 +8,9 @@ import "../theme"
 Column {
   id: field
   property string hint: ""
+  property string extra: ""  // a second way to send, also without text ("Ablehnen und stoppen")
   signal accepted(string text)
+  signal extraClicked(string text)
   signal cancelled()
   spacing: Theme.s(6)
 
@@ -73,6 +75,7 @@ Column {
   Row {
     spacing: Theme.s(6)
     ActionButton { label: Theme.t("btn.send"); strong: true; enabled: input.text.trim() !== ""; onClicked: field.send() }
+    ActionButton { visible: field.extra !== ""; label: field.extra; onClicked: field.extraClicked(input.text) }
     ActionButton { label: Theme.t("cancel"); onClicked: field.cancelled() }
   }
 }

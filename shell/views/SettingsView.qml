@@ -94,6 +94,15 @@ Column {
         }
       }
       SettingRow {
+        label: Theme.t("settings.remindWaiting")
+        Toggle {
+          name: Theme.t("settings.remindWaiting")
+          checked: view.values.remindWaiting
+          onToggled: function(on) { view.settings.set("remindWaiting", on) }
+        }
+      }
+      Hint { text: Theme.t("settings.remindWaitingHint") }
+      SettingRow {
         label: Theme.t("settings.reduceMotion")
         Toggle {
           name: Theme.t("settings.reduceMotion")

@@ -3,6 +3,91 @@
 Versions follow [Semantic Versioning](https://semver.org); the version lives in
 `manifest.json`.
 
+## 1.6.0 – 2026-12-23
+
+New since 1.5.1: how long an agent has waited for you and one reminder,
+denying with a reason, the agent's last sentence when it is done, "asking
+you" when a run ends with a question, pull requests beside a branch,
+Codex's questions and subagents, an exact "interrupted" for Claude, and
+three fixes from a comparison with another notification center.
+
+- **How long an agent has waited for you** (#547): every waiting request
+  and the session's row say since when ("waiting for 6 min"). After 5
+  minutes without an answer the buddy reminds you once with a pop-up
+  ("Claude has been waiting for you for 5 min") and "To the window"; no
+  sound, no second reminder. Not in Do not disturb, while you share the
+  screen or when the session's terminal is in front. Settings → "Remind me
+  of waiting agents" (`"remindWaiting"`, on by default) switches it off;
+  the 5 minutes are fixed.
+- **Deny with a reason** (#548, Claude only): on a permission request,
+  "Deny with reason …" opens a field ("What should Claude do instead?");
+  your sentence goes to Claude with the denial. "Deny and stop" in the same
+  field denies and ends Claude's turn. With the field open you have up to
+  300 s from the start of the request, and the countdown shows the same.
+  A plain "Deny" stays one click. Codex's hook refuses a reason and a stop,
+  so Codex keeps Allow and Deny.
+- **"Done" shows the agent's last sentence** (#549, #552): the done pop-up
+  and the resting row ("Reply: …") show the last sentence the agent wrote,
+  as plain text of at most 160 characters, for Claude and Codex. It is
+  treated like your task: with the history on "no text" it is not saved.
+  While one of the session's subagents still runs, the row says "waiting
+  for background work" instead of "done" and the done pop-up waits for
+  it. Other background work, such as a dev server in a background shell,
+  does not hold it.
+- **"Asking you" when a run ends with a question** (#552, #553): if the
+  agent's last sentence ends with "?", the row and the pop-up say "asking
+  you" instead of "done" and the session counts as waiting for you, also
+  with the history on "no text"; the reminder after 5 minutes applies too.
+  After 2 minutes it is no longer red and the row says "asking you for N
+  min". A polite closing question counts as well. A running subagent wins:
+  then it stays "waiting for background work".
+- **Pull requests beside a branch** (#550): under "Agents", a session whose
+  branch has a pull request shows its number and its checks ("#40
+  failed", "running", "passed", "merged"); a click opens it on GitHub. A
+  resting session with failed checks gets a red dot and counts as "needs
+  you" in the Agents heading, without a pop-up. Needs `gh` signed in; only
+  repositories whose `origin` is on github.com (no GitHub Enterprise, no
+  other remote), not for `main` or `master`. It asks every 2 minutes while
+  such a branch is shown.
+- **Codex's questions and subagents** (#551): when Codex asks you a
+  question, its row says "asking you" with the question and the island
+  says "Answer in the terminal now"; the island cannot answer it, because
+  Codex's hook cannot. In plan mode this shows at once, otherwise when
+  Codex's turn ends. With Codex 0.179.0 or later its subagents show from
+  their start and go when they end (after updating Codex, run
+  `omarchy-buddy-setup` once more). Codex 0.179 no longer has its own list
+  of steps, so Codex sessions no longer show "Step N of M".
+- **Claude: "interrupted" right away** (#546): Claude Code 2.1.335 or later
+  reports Escape, and the setup now registers that event (it reads
+  `claude --version`); the session shows "interrupted" at once. Older
+  versions keep the guess after 3 minutes without events ("quiet for …
+  min"). If you update Claude to 2.1.335 or later after the setup, run
+  `omarchy-buddy-setup` once more.
+- **Failed steps are marked** (#546, Claude): a step that failed shows as
+  "failed: …" in a session's last steps; before, it looked like one that
+  worked.
+- **Safer app icons** (#541): icons that come from the icon theme
+  (`image://icon/…`) are now loaded on the main thread. Before, they were
+  loaded in the background, the pattern behind a shell crash reported in
+  omacom/omarchy#16176. We have not seen that crash with the buddy; this
+  is a precaution.
+- **Clicking a notification in the history always does something** (#541):
+  the buddy now also finds the app's window through its desktop entry (its
+  ID and `StartupWMClass`), and starts the app if no window is open. Before,
+  a click did nothing when the app's name did not match its window class
+  (for example "Telegram Desktop") or when the app was closed. The app's
+  name is no longer read as a search pattern either: before, a name like
+  `.*` matched any window.
+- **The history is kept when the shell stops** (#541): it is written when
+  the shell quits (for example on `omarchy restart shell`), not only one
+  second after a change. A history file that cannot be read is no longer
+  overwritten: before, it was replaced by an empty list on the next save.
+  In that case this session's history stays in memory only.
+- **README and catalog text start with what the buddy is for** (#542):
+  your coding agents at a glance, with the install command at the top and
+  an honest count of the steps until it runs. The catalog text says the
+  same sentence.
+
 ## 1.5.1 – 2026-12-05
 
 Fixes from the review of 1.5.0 for plugins.omarchy.org and for Omarchy 4.6:

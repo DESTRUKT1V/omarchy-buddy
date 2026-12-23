@@ -273,7 +273,36 @@ test("Verlauf nach Shell-Neustart: keine Aktionen, keine Antworten, keine qsimag
   assert.deepEqual(list.map(o => [o.key, o.actions.length, o.reply, o.time, o.urgency, o.image]),
                    [["a", 0, false, 5, 1, ""], ["b", 0, false, 0, 2, "file:///x.png"]])
   assert.equal(L.restoreHistory("{}"), null)
-  assert.deepEqual(L.restoreHistory("kaputt"), [])
+  // #541: Unlesbares ist null (die Datei wird dann nicht überschrieben), leer ist leer.
+  assert.equal(L.restoreHistory("kaputt"), null)
+  assert.equal(L.restoreHistory('[{"key":"a"'), null, "abgeschnitten")
+  assert.deepEqual(L.restoreHistory(""), [])
+  assert.deepEqual(L.restoreHistory(" \n"), [])
+})
+
+test("#541 Klick ohne Befehl: Fenster über escapten Namen, Eintrags-ID und StartupWMClass, sonst App starten", () => {
+  const bin = "/usr/share/omarchy/bin/omarchy-hyprland-focus-app"
+  const run = (app, entry) => { const a = L.focusArgv(bin, app, entry); return a && { pattern: a[5], launch: a[6] } }
+  const telegram = { id: "org.telegram.desktop", startupClass: "TelegramDesktop" }
+  assert.deepEqual(run("Telegram Desktop", telegram),
+    { pattern: "Telegram[ ._-]*Desktop|^TelegramDesktop$|^org\\.telegram\\.desktop$", launch: "org.telegram.desktop" })
+  assert.deepEqual(run("Slack", null), { pattern: "Slack", launch: "" })
+  // Kein Regex aus dem Namen: Sonderzeichen escapt, Fremdes gar nicht erst
+  assert.deepEqual(run("C++ IDE", null), { pattern: "C\\+\\+[ ._-]*IDE", launch: "" })
+  for (const bad of [".*", "(a|b)", "a\nb", "-x", "x".repeat(65), ""]) assert.equal(run(bad, null), null, JSON.stringify(bad))
+  assert.deepEqual(run(".*", { id: "firefox", startupClass: "" }), { pattern: "^firefox$", launch: "firefox" })
+  // Eintrag mit fremder Form: nicht gesucht, nicht gestartet
+  assert.deepEqual(run("Foo", { id: "a;b", startupClass: "$(x)" }), { pattern: "Foo", launch: "" })
+  // Aufruf ohne Shell-Text aus der Meldung: alles kommt als Argument
+  const argv = L.focusArgv(bin, "Slack", { id: "slack", startupClass: "Slack" })
+  assert.deepEqual(argv.slice(0, 2), ["sh", "-c"])
+  assert.deepEqual(argv.slice(3), ["sh", bin, "Slack|^Slack$|^slack$", "slack"])
+  // Die Muster tun in JS, was jq mit "i" tut
+  const hits = (p, cls) => new RegExp(p, "i").test(cls)
+  assert.ok(hits(run("Telegram Desktop", null).pattern, "org.telegram.desktop"))
+  assert.ok(!hits(run("Telegram Desktop", telegram).pattern, "kitty"))
+  // Die Meldung merkt sich ihren Desktop-Eintrag
+  assert.equal(note({ app: "Telegram Desktop", entry: "org.telegram.desktop" }).entry, "org.telegram.desktop")
 })
 
 test("Knöpfe, Klick-Befehl, Beschriftungen, setDnd", () => {

@@ -75,6 +75,33 @@ function namedEntry(entries, name) {
   return null
 }
 
+// A click on a notification with no command and no action of its own
+// (#541): the app's window, else the app started from its desktop entry
+// (decided 2026-12-19). omarchy-hyprland-focus-app reads its argument as a
+// case-blind regex on window classes, so it gets only escaped text: the
+// name's words with any separator between them ("Telegram Desktop" is
+// org.telegram.desktop), and the entry's id and StartupWMClass whole. A name
+// not shaped like one (".*", control characters) is left out; with nothing
+// left: null. Launched the way Omarchy's app library does.
+var appNameForm = /^[A-Za-z0-9\u00C0-\u024F][A-Za-z0-9\u00C0-\u024F ._+-]{0,63}$/
+var entryIdForm = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+
+function regexText(text) { return String(text).replace(/[\\^$.*+?()[\]{}|\/]/g, "\\$&") }
+
+function focusArgv(focusBin, app, entry) {
+  app = String(app || "")
+  var patterns = []
+  var words = appNameForm.test(app) ? app.split(/[ ._-]+/).filter(function(w) { return w !== "" }) : []
+  if (words.length) patterns.push(words.map(regexText).join("[ ._-]*"))
+  var id = entry && entryIdForm.test(String(entry.id || "")) ? String(entry.id) : ""
+  var names = entry ? [entry.startupClass, entry.id] : []
+  for (var i = 0; i < names.length; i++)
+    if (entryIdForm.test(String(names[i] || ""))) patterns.push("^" + regexText(names[i]) + "$")
+  if (!patterns.length) return null
+  return ["sh", "-c", '"$1" "$2" || [ -z "$3" ] || exec uwsm-app -- gtk-launch -- "$3.desktop"',
+          "sh", focusBin, patterns.join("|"), id]
+}
+
 // Messages from people: "chat" (a speech bubble on the app icon), "mail"
 // (a letter), "event" (a calendar: a reminder of an appointment, #166) or "".
 // The sender's category says it first (im.error, email.bounced and the like
@@ -229,7 +256,7 @@ function makeNote(raw, key, time) {
   var brief = !media && isBrief({ expire: Number(raw.expire || 0), urgency: Number(raw.urgency), kind: kind, actions: actions,
                                   reply: raw.reply, exec: raw.exec, execActions: commands })
   return { key: key, app: app, summary: summary, body: body, icon: icon,
-           image: image, glyph: String(raw.glyph || ""),
+           image: image, glyph: String(raw.glyph || ""), entry: String(raw.entry || ""),
            exec: String(raw.exec || ""), execActions: commands, urgency: Number(raw.urgency), time: time,
            expire: Number(raw.expire || 0), actions: actions, reply: raw.reply === true,
            replyHint: String(raw.replyHint || ""), media: media,
@@ -478,11 +505,13 @@ function capped(notes) {
 
 // The history file after a shell start. Live objects died with the old
 // shell: no actions, no replies. Music from before #139 and Orca's status of
-// an agent from before #368 (only that was ever `seen`) go. Null when the
-// file holds no list.
+// an agent from before #368 (only that was ever `seen`) go. An empty file is
+// an empty list; null when the file holds anything else than a list (#541:
+// then it is never written over).
 function restoreHistory(raw) {
-  var list = []
-  try { list = JSON.parse(raw) } catch (e) { list = [] }
+  var list
+  if (String(raw || "").trim() === "") return []
+  try { list = JSON.parse(raw) } catch (e) { return null }
   if (!Array.isArray(list)) return null
   return list.filter(function(o) { return o && o.key && !o.media && !o.seen }).map(function(o) {
     o.actions = []; o.reply = false; o.execActions = execActions(JSON.stringify(o.execActions || null)) || []

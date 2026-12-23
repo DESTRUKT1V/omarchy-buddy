@@ -4,6 +4,7 @@ import Quickshell.Io
 import "ProbeLogic.js" as ProbeLogic
 import "NoteLogic.js" as NoteLogic
 import "SessionLogic.js" as SessionLogic
+import "PrLogic.js" as PrLogic
 import "theme"
 
 // The test IPC "omarchy-buddy.test" for tests/live and tests/gallery.
@@ -166,7 +167,7 @@ Scope {
   // The overview under "Agents" (#403) as the open view shows it: the summary, a
   // heading per project, a row per session (its step line, whether it is unfolded).
   function agents() {
-    var a = app.sessions, o = SessionLogic.overview(a.sessions, app.now, a.hidden, a.unfolded, Theme.lang)
+    var a = app.sessions, o = SessionLogic.overview(a.sessions, app.now, a.hidden, a.unfolded, Theme.lang, a.prs)
     return { summary: o.summary, folded: o.folded, rows: o.items.map(function(it) {
       return it.kind === "project" ? { project: it.name, note: it.note }
         : { id: it.key, name: it.name, role: it.role, working: it.working, child: it.child,
@@ -506,6 +507,15 @@ Scope {
       s.connected = t.connected === true
       s.testSeen = typeof t.seen === "boolean" ? t.seen : null
       s.look()
+      return "ok"
+    }
+
+    // Pull requests as if bin/omarchy-buddy-prs had found them (its output,
+    // #550), for tests/looks; only in memory, its next run replaces them.
+    function testPrs(text: string): string {
+      var why = probe.blocked()
+      if (why) return why
+      probe.app.sessions.prs = PrLogic.parse(text)
       return "ok"
     }
 

@@ -56,6 +56,7 @@ Scope {
     } else {
       var fresh = ToastLogic.freshNews(list, lastToasted, function(item) {
         return ToastLogic.watching(item, app.away, function(w) { return app.windowFocused(w) })
+          || ToastLogic.quietReminder(item, app.silent || app.sharing)
       })
       if (fresh.length) { app.toasts.enqueue(fresh); lastToasted = newest; app.touch() }
     }

@@ -300,6 +300,12 @@ function newSince(list, since) {
   return list.filter(function(item) { return Number(item.time || 0) >= since }).length
 }
 
+// A waiting agent's reminder (lib/hook.py remind, #547) stays away in the
+// Ruhemodus and while the screen is shared; it is never kept (popup only).
+function quietReminder(item, silent) {
+  return silent && String(item.key || "").indexOf("remind-") === 0
+}
+
 // A finished run in the terminal the user is looking at needs no pop-up.
 // Orca panes all share one window; whether the pane itself was showing
 // only the hook can ask Orca, it marks the item "watched".

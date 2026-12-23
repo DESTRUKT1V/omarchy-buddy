@@ -12,6 +12,7 @@
 //
 //   zoom          0 (from the screen) or a fixed factor, 0.8 to 1.6
 //   popupTime     how long pop-ups stay: "short", "normal", "long"
+//   remindWaiting an agent that waited 5 min for the user brings one pop-up (#547, lib/hook.py remind)
 //   reduceMotion  the island resizes without overshoot, the ticker stands still
 //   language      "auto" (from the system, Strings.pickLanguage), "de", "en"
 //   font          the island's font: "" Omarchy's (Style.font), or a family
@@ -40,7 +41,7 @@
 //                 Uptime Kuma status page (empty: off), "github" false: no gh;
 //                 other keys in the file are kept as they are
 
-var defaults = { zoom: 0, popupTime: "normal", reduceMotion: false, language: "auto", font: "",
+var defaults = { zoom: 0, popupTime: "normal", remindWaiting: true, reduceMotion: false, language: "auto", font: "",
                  whenSharing: "hide", history: "full", aiButton: true, apps: {},
                  updateCheck: false, updateNews: true, longCommands: false, weather: false, limitWarn: 80, screen: "",
                  agents: {}, gitRepos: {}, feed: { kuma: "", github: true } }
@@ -84,6 +85,7 @@ function normalize(raw) {
   return {
     zoom: zoom >= zoomMin && zoom <= zoomMax ? zoom : 0,
     popupTime: oneOf(popupTimes, raw.popupTime, defaults.popupTime),
+    remindWaiting: raw.remindWaiting !== false,
     reduceMotion: raw.reduceMotion === true,
     language: oneOf(languages, raw.language, defaults.language),
     font: typeof raw.font === "string" ? raw.font.trim() : "",

@@ -243,6 +243,7 @@ Item {
 
   // A news item's button (IslandLogic.actionLabel).
   function runAction(item) {
+    if (item.action === "window" || item.action === "orca") return activate(item)
     markDone(item)
     var command = IslandLogic.actionCommand(item.action, repo, lang)
     if (command) Quickshell.execDetached(command)

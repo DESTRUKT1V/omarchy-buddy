@@ -159,6 +159,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-neu/.config/omarchy-buddy/con
           }
         ]
       }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-neu/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-neu/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }
@@ -389,6 +400,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-neu/.config/omarchy-buddy/con
             "type": "command",
             "command": "if [ -x $SB/setup-neu/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-neu/.local/bin/omarchy-buddy-hook; fi",
             "timeout": 310
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-neu/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-neu/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
           }
         ]
       }
@@ -1589,6 +1611,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-ohne-shell-json/.config/omarc
           }
         ]
       }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-ohne-shell-json/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-ohne-shell-json/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   },
   "statusLine": {
@@ -2017,6 +2050,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-zwei-indikatoren/.config/omar
           }
         ]
       }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-zwei-indikatoren/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-zwei-indikatoren/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }
@@ -2244,6 +2288,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-zwei-indikatoren/.config/omar
             "type": "command",
             "command": "if [ -x $SB/setup-zwei-indikatoren/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-zwei-indikatoren/.local/bin/omarchy-buddy-hook; fi",
             "timeout": 310
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-zwei-indikatoren/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-zwei-indikatoren/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
           }
         ]
       }
@@ -2696,6 +2751,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-shell-version-2/.config/omarc
             "type": "command",
             "command": "if [ -x $SB/setup-shell-version-2/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-shell-version-2/.local/bin/omarchy-buddy-hook; fi",
             "timeout": 310
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-shell-version-2/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-shell-version-2/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
           }
         ]
       }
@@ -3388,6 +3454,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex/.config/omarchy-buddy/c
           }
         ]
       }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   },
   "statusLine": {
@@ -3574,6 +3651,28 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex/.config/omarchy-buddy/c
           }
         ]
       }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex/.local/bin/omarchy-buddy-hook --codex; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex/.local/bin/omarchy-buddy-hook --codex; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }
@@ -3627,6 +3726,14 @@ enabled = true
 trusted_hash = "sha256:H"
 
 [hooks.state."$SB/setup-codex/.codex/hooks.json:permission_request:0:0"]
+enabled = true
+trusted_hash = "sha256:H"
+
+[hooks.state."$SB/setup-codex/.codex/hooks.json:subagent_start:0:0"]
+enabled = true
+trusted_hash = "sha256:H"
+
+[hooks.state."$SB/setup-codex/.codex/hooks.json:subagent_stop:0:0"]
 enabled = true
 trusted_hash = "sha256:H"
 
@@ -3793,6 +3900,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex/.config/omarchy-buddy/c
           }
         ]
       }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   },
   "statusLine": {
@@ -3979,6 +4097,28 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex/.config/omarchy-buddy/c
           }
         ]
       }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex/.local/bin/omarchy-buddy-hook --codex; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex/.local/bin/omarchy-buddy-hook --codex; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }
@@ -4032,6 +4172,14 @@ enabled = true
 trusted_hash = "sha256:H"
 
 [hooks.state."$SB/setup-codex/.codex/hooks.json:permission_request:0:0"]
+enabled = true
+trusted_hash = "sha256:H"
+
+[hooks.state."$SB/setup-codex/.codex/hooks.json:subagent_start:0:0"]
+enabled = true
+trusted_hash = "sha256:H"
+
+[hooks.state."$SB/setup-codex/.codex/hooks.json:subagent_stop:0:0"]
 enabled = true
 trusted_hash = "sha256:H"
 
@@ -4195,6 +4343,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex/.config/omarchy-buddy/c
             "type": "command",
             "command": "if [ -x $SB/setup-codex/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex/.local/bin/omarchy-buddy-hook; fi",
             "timeout": 310
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
           }
         ]
       }
@@ -4393,6 +4552,28 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex/.config/omarchy-buddy/c
                     }
                 ]
             }
+        ],
+        "SubagentStart": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "if [ -x $SB/setup-codex/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex/.local/bin/omarchy-buddy-hook --codex; fi",
+                        "async": true
+                    }
+                ]
+            }
+        ],
+        "SubagentStop": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "if [ -x $SB/setup-codex/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex/.local/bin/omarchy-buddy-hook --codex; fi",
+                        "async": true
+                    }
+                ]
+            }
         ]
     }
 }
@@ -4448,6 +4629,14 @@ trusted_hash = "sha256:H"
 enabled = true
 trusted_hash = "sha256:H"
 
+[hooks.state."$SB/setup-codex/.codex/hooks.json:subagent_start:0:0"]
+enabled = true
+trusted_hash = "sha256:H"
+
+[hooks.state."$SB/setup-codex/.codex/hooks.json:subagent_stop:0:0"]
+enabled = true
+trusted_hash = "sha256:H"
+
 [hooks.state."$SB/setup-codex/.codex/hooks.json:stop:2:0"]
 enabled = true
 trusted_hash = "sha256:H"
@@ -4481,6 +4670,14 @@ enabled = true
 trusted_hash = "sha256:H"
 
 [hooks.state."$SB/setup-codex/.local/state/omarchy/agents/accounts/codex/zwei/hooks.json:permission_request:0:0"]
+enabled = true
+trusted_hash = "sha256:H"
+
+[hooks.state."$SB/setup-codex/.local/state/omarchy/agents/accounts/codex/zwei/hooks.json:subagent_start:0:0"]
+enabled = true
+trusted_hash = "sha256:H"
+
+[hooks.state."$SB/setup-codex/.local/state/omarchy/agents/accounts/codex/zwei/hooks.json:subagent_stop:0:0"]
 enabled = true
 trusted_hash = "sha256:H"
 
@@ -4926,6 +5123,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex-neu/.config/omarchy-bud
           }
         ]
       }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex-neu/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-neu/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   },
   "statusLine": {
@@ -5076,6 +5284,28 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex-neu/.config/omarchy-bud
           }
         ]
       }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex-neu/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-neu/.local/bin/omarchy-buddy-hook --codex; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex-neu/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-neu/.local/bin/omarchy-buddy-hook --codex; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }
@@ -5110,6 +5340,14 @@ enabled = true
 trusted_hash = "sha256:H"
 
 [hooks.state."$SB/setup-codex-neu/.codex/hooks.json:permission_request:0:0"]
+enabled = true
+trusted_hash = "sha256:H"
+
+[hooks.state."$SB/setup-codex-neu/.codex/hooks.json:subagent_start:0:0"]
+enabled = true
+trusted_hash = "sha256:H"
+
+[hooks.state."$SB/setup-codex-neu/.codex/hooks.json:subagent_stop:0:0"]
 enabled = true
 trusted_hash = "sha256:H"
 
@@ -5385,6 +5623,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex-hooks-ungewohnt/.config
           }
         ]
       }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex-hooks-ungewohnt/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-hooks-ungewohnt/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   },
   "statusLine": {
@@ -5612,6 +5861,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex-toml-kaputt/.config/oma
           }
         ]
       }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex-toml-kaputt/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-toml-kaputt/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   },
   "statusLine": {
@@ -5834,6 +6094,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex-toml-inline/.config/oma
             "type": "command",
             "command": "if [ -x $SB/setup-codex-toml-inline/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-toml-inline/.local/bin/omarchy-buddy-hook; fi",
             "timeout": 310
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex-toml-inline/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-toml-inline/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
           }
         ]
       }
@@ -6063,6 +6334,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex-trust-inline/.config/om
           }
         ]
       }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex-trust-inline/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-trust-inline/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   },
   "statusLine": {
@@ -6213,6 +6495,28 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-codex-trust-inline/.config/om
           }
         ]
       }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex-trust-inline/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-trust-inline/.local/bin/omarchy-buddy-hook --codex; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex-trust-inline/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-trust-inline/.local/bin/omarchy-buddy-hook --codex; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }
@@ -6247,6 +6551,14 @@ enabled = true
 trusted_hash = "sha256:H"
 
 [hooks.state."$SB/setup-codex-trust-inline/.codex/hooks.json:permission_request:0:0"]
+enabled = true
+trusted_hash = "sha256:H"
+
+[hooks.state."$SB/setup-codex-trust-inline/.codex/hooks.json:subagent_start:0:0"]
+enabled = true
+trusted_hash = "sha256:H"
+
+[hooks.state."$SB/setup-codex-trust-inline/.codex/hooks.json:subagent_stop:0:0"]
 enabled = true
 trusted_hash = "sha256:H"
 
@@ -6405,13 +6717,35 @@ Deine Daten bleiben in $SB/setup-codex-trust-inline/.local/state/omarchy-buddy u
           }
         ]
       }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex-trust-inline/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-trust-inline/.local/bin/omarchy-buddy-hook --codex; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-codex-trust-inline/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-codex-trust-inline/.local/bin/omarchy-buddy-hook --codex; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }
 
 -- .codex/config.toml 0o600
 [hooks]
-state = { "$SB/setup-codex-trust-inline/.codex/hooks.json:session_start:0:0" = { enabled = true, trusted_hash = "sha256:H" }, "$SB/setup-codex-trust-inline/.codex/hooks.json:user_prompt_submit:0:0" = { enabled = true, trusted_hash = "sha256:H" }, "$SB/setup-codex-trust-inline/.codex/hooks.json:pre_tool_use:0:0" = { enabled = true, trusted_hash = "sha256:H" }, "$SB/setup-codex-trust-inline/.codex/hooks.json:post_tool_use:0:0" = { enabled = true, trusted_hash = "sha256:H" }, "$SB/setup-codex-trust-inline/.codex/hooks.json:stop:0:0" = { enabled = true, trusted_hash = "sha256:H" }, "$SB/setup-codex-trust-inline/.codex/hooks.json:interrupt:0:0" = { enabled = true, trusted_hash = "sha256:H" }, "$SB/setup-codex-trust-inline/.codex/hooks.json:session_end:0:0" = { enabled = true, trusted_hash = "sha256:H" }, "$SB/setup-codex-trust-inline/.codex/hooks.json:permission_request:0:0" = { enabled = true, trusted_hash = "sha256:H" } }
+state = { "$SB/setup-codex-trust-inline/.codex/hooks.json:session_start:0:0" = { enabled = true, trusted_hash = "sha256:H" }, "$SB/setup-codex-trust-inline/.codex/hooks.json:user_prompt_submit:0:0" = { enabled = true, trusted_hash = "sha256:H" }, "$SB/setup-codex-trust-inline/.codex/hooks.json:pre_tool_use:0:0" = { enabled = true, trusted_hash = "sha256:H" }, "$SB/setup-codex-trust-inline/.codex/hooks.json:post_tool_use:0:0" = { enabled = true, trusted_hash = "sha256:H" }, "$SB/setup-codex-trust-inline/.codex/hooks.json:stop:0:0" = { enabled = true, trusted_hash = "sha256:H" }, "$SB/setup-codex-trust-inline/.codex/hooks.json:interrupt:0:0" = { enabled = true, trusted_hash = "sha256:H" }, "$SB/setup-codex-trust-inline/.codex/hooks.json:session_end:0:0" = { enabled = true, trusted_hash = "sha256:H" }, "$SB/setup-codex-trust-inline/.codex/hooks.json:permission_request:0:0" = { enabled = true, trusted_hash = "sha256:H" }, "$SB/setup-codex-trust-inline/.codex/hooks.json:subagent_start:0:0" = { enabled = true, trusted_hash = "sha256:H" }, "$SB/setup-codex-trust-inline/.codex/hooks.json:subagent_stop:0:0" = { enabled = true, trusted_hash = "sha256:H" } }
 
 -- Hashes wie Codex: ja
 -- Links und Sicherungen
@@ -6579,6 +6913,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-fremd-in-gruppe/.config/omarc
           }
         ]
       }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-fremd-in-gruppe/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-fremd-in-gruppe/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }
@@ -6734,6 +7079,28 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-fremd-in-gruppe/.config/omarc
           }
         ]
       }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-fremd-in-gruppe/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-fremd-in-gruppe/.local/bin/omarchy-buddy-hook --codex; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-fremd-in-gruppe/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-fremd-in-gruppe/.local/bin/omarchy-buddy-hook --codex; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }
@@ -6775,6 +7142,14 @@ enabled = true
 trusted_hash = "sha256:H"
 
 [hooks.state."$SB/setup-fremd-in-gruppe/.codex/hooks.json:permission_request:0:0"]
+enabled = true
+trusted_hash = "sha256:H"
+
+[hooks.state."$SB/setup-fremd-in-gruppe/.codex/hooks.json:subagent_start:0:0"]
+enabled = true
+trusted_hash = "sha256:H"
+
+[hooks.state."$SB/setup-fremd-in-gruppe/.codex/hooks.json:subagent_stop:0:0"]
 enabled = true
 trusted_hash = "sha256:H"
 
@@ -6955,6 +7330,17 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-fremd-in-gruppe/.config/omarc
           }
         ]
       }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-fremd-in-gruppe/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-fremd-in-gruppe/.local/bin/omarchy-buddy-hook; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }
@@ -7110,6 +7496,28 @@ Einstellungen: Zahnrad in der Insel oder $SB/setup-fremd-in-gruppe/.config/omarc
           }
         ]
       }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-fremd-in-gruppe/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-fremd-in-gruppe/.local/bin/omarchy-buddy-hook --codex; fi",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x $SB/setup-fremd-in-gruppe/.local/bin/omarchy-buddy-hook ]; then exec $SB/setup-fremd-in-gruppe/.local/bin/omarchy-buddy-hook --codex; fi",
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }
@@ -7151,6 +7559,14 @@ enabled = true
 trusted_hash = "sha256:H"
 
 [hooks.state."$SB/setup-fremd-in-gruppe/.codex/hooks.json:permission_request:0:0"]
+enabled = true
+trusted_hash = "sha256:H"
+
+[hooks.state."$SB/setup-fremd-in-gruppe/.codex/hooks.json:subagent_start:0:0"]
+enabled = true
+trusted_hash = "sha256:H"
+
+[hooks.state."$SB/setup-fremd-in-gruppe/.codex/hooks.json:subagent_stop:0:0"]
 enabled = true
 trusted_hash = "sha256:H"
 

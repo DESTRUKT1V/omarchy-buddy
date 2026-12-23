@@ -1,0 +1,17 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "turn_id": "00000000-0000-4000-8000-000000000007",
+  "agent_id": "00000000-0000-4000-8000-000000000008",
+  "agent_type": "default",
+  "transcript_path": "/home/user/.codex/sessions/2026/12/19/rollout-2026-12-19T21-11-42-00000000-0000-4000-8000-000000000008.jsonl",
+  "cwd": "/home/user/projekt",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-6.3-astra",
+  "permission_mode": "default",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "ls"
+  },
+  "tool_response": "farben.txt\n",
+  "tool_use_id": "call_11"
+}

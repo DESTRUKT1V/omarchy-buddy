@@ -163,3 +163,15 @@ test("nur Helper.qml, Paste.qml und Covers.qml starten ein rohes Process", () =>
     .filter(f => /^\s*Process\s*\{/m.test(fs.readFileSync(path.join(DIR, f), "utf8"))).sort()
   assert.deepEqual(raw, ["Helper.qml", "components/Paste.qml", "theme/Covers.qml"])
 })
+
+// #541, omacom/omarchy#16176: an image:// source (theme icon, notification
+// picture) loaded asynchronously runs QIcon off the main thread and can take
+// the whole shell down. Every asynchronous binding in the shell keeps the guard.
+test("kein Bild lädt image://-Quellen asynchron", () => {
+  const { DIR } = require("./lib/load")
+  const bad = []
+  for (const f of fs.readdirSync(DIR, { recursive: true }).filter(f => f.endsWith(".qml")))
+    for (const line of fs.readFileSync(path.join(DIR, f), "utf8").split("\n"))
+      if (/\basynchronous\s*:/.test(line) && !/asynchronous:\s*!String\(source\)\.startsWith\("image:\/\/"\)/.test(line)) bad.push(f + ": " + line.trim())
+  assert.deepEqual(bad, [])
+})

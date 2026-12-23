@@ -81,6 +81,20 @@ check("Statuszeile davor", s["statusLine"]["command"] == guarded(os.path.join(ho
                                                                   "my-statusline"))
 check("PermissionRequest wartet länger als die 300 s der Insel",
       s["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"] == 310)
+# #546: Interrupt (Escape) only for a Claude Code that knows it (2.1.335 on);
+# an older one would warn about an unknown event at every start.
+ihome, ienv = sandbox(SETTINGS, DEFAULT_SHELL)
+fake_claude = os.path.join(ihome, "fake-claude")
+os.makedirs(fake_claude)
+for version, wanted in (("2.1.334", False), ("2.1.335", True), ("2.1.334", False)):
+    with open(os.path.join(fake_claude, "claude"), "w") as f:
+        f.write(f"#!/bin/sh\necho '{version} (Claude Code)'\n")
+    os.chmod(os.path.join(fake_claude, "claude"), 0o755)
+    setup(dict(ienv, PATH=fake_claude + os.pathsep + ienv["PATH"]))
+    hooks = read(os.path.join(ihome, ".claude/settings.json"))["hooks"]
+    check(f"Interrupt bei Claude {version}: {'ja' if wanted else 'nein'}", ("Interrupt" in hooks) == wanted
+          and (not wanted or hooks["Interrupt"][0]["hooks"][0]
+               == {"type": "command", "command": guarded(os.path.join(ihome, ".local/bin/omarchy-buddy-hook")), "async": True}))
 check("alte Statuszeile gemerkt",
       read(os.path.join(home, ".local/state/omarchy-buddy/statusline.json"))["command"] == "my-statusline")
 sh = read(os.path.join(home, ".config/omarchy/shell.json"))
@@ -339,7 +353,19 @@ toml = '[features]\nhooks = true\n\n[hooks.state."%s/.codex/hooks.json:stop:0:0"
 with open(os.path.join(home, ".codex/config.toml"), "w") as f:
     f.write(toml)
 before = open(os.path.join(dots, "hooks.json")).read()
-setup(env); setup(env)
+# #551: SubagentStart/SubagentStop only for a Codex checked with them (0.179.0 on).
+fake_codex = os.path.join(home, "fake-codex")
+os.makedirs(fake_codex)
+for version, wanted in (("0.178.0", False), ("0.179.0", True)):
+    with open(os.path.join(fake_codex, "codex"), "w") as f:
+        f.write(f"#!/bin/sh\necho 'codex-cli {version}'\n")
+    os.chmod(os.path.join(fake_codex, "codex"), 0o755)
+    setup(dict(env, PATH=fake_codex + os.pathsep + env["PATH"]))
+    h = read(os.path.join(home, ".codex/hooks.json"))
+    check(f"Codex {version}: Subagent-Ereignisse {'ja' if wanted else 'nein'}",
+          ("SubagentStart" in h["hooks"] and "SubagentStop" in h["hooks"]) == wanted)
+env = dict(env, PATH=fake_codex + os.pathsep + env["PATH"])
+setup(env)
 h = read(os.path.join(home, ".codex/hooks.json"))
 ours = guarded(hook := os.path.join(home, ".local/bin/omarchy-buddy-hook")).replace("; fi", " --codex; fi")
 check("Codex: Hook mit --codex für jedes Ereignis", all(h["hooks"][e][-1]["hooks"][0]["command"] == ours
@@ -348,7 +374,7 @@ check("Codex: fremder Hook zuerst, einmal eingetragen", h["hooks"]["Stop"][0]["h
 check("Codex: Link bleibt Link", os.path.islink(os.path.join(home, ".codex/hooks.json")))
 text = open(os.path.join(home, ".codex/config.toml")).read()
 check("Codex: vertraut, fremder Eintrag unverändert", text.startswith(toml) and f'hooks.json:stop:1:0"]' in text
-      and text.count("[hooks.state.") == 1 + 8)
+      and text.count("[hooks.state.") == 1 + 10)
 setup(env, "--remove")
 check("Codex: --remove, hooks.json wie vorher", json.loads(open(os.path.join(dots, "hooks.json")).read()) == json.loads(before))
 check("Codex: --remove, config.toml wie vorher", open(os.path.join(home, ".codex/config.toml")).read() == toml)

@@ -3,6 +3,7 @@ import qs.Commons
 import "../theme"
 import "../components"
 import "../SessionLogic.js" as SessionLogic
+import "../PrLogic.js" as PrLogic
 
 // The open view's section of agent sessions (Claude, Codex). In "Für
 // dich" the waiting ones are the pop-up's card alone (AskCard, #398): one
@@ -31,7 +32,7 @@ Column {
   Binding on rows { when: view.app.mode === "open"; value: view.app.sessions.sessions; restoreMode: Binding.RestoreNone }
   // The list by project (SessionLogic.overview, #403). Its rows are rebuilt
   // with a hook event or when one moves (starts, stops, folds), not with every tick of `now`.
-  readonly property var live: SessionLogic.overview(forYou ? [] : rows, view.app.now, view.app.sessions.hidden, view.app.sessions.unfolded, Theme.lang)
+  readonly property var live: SessionLogic.overview(forYou ? [] : rows, view.app.now, view.app.sessions.hidden, view.app.sessions.unfolded, Theme.lang, view.app.sessions.prs)
   readonly property string shape: SessionLogic.overviewShape(live)
   property var items: []
   function pick() { items = live ? live.items : [] }
@@ -163,6 +164,10 @@ Column {
         readonly property var rest: SessionLogic.restText(session, view.app.now, Theme.lang)
         readonly property string stateLine: working ? SessionLogic.worksText(session, view.app.now, Theme.lang) : rest.text
         readonly property var context: SessionLogic.contextNote(view.app.sessions.usage, session, Theme.lang)
+        // Its branch's pull request (#550): red checks on a resting row mark it like an error.
+        readonly property var pr: PrLogic.find(view.app.sessions.prs, session)
+        readonly property var prNote: PrLogic.note(pr, Theme.lang)
+        readonly property bool alarm: !working && (rest.error || PrLogic.needsYou(pr))
         x: modelData.child ? Theme.s(16) : 0
         width: slot.width - x
         height: rowContent.implicitHeight + Theme.s(working ? 18 : 12)
@@ -189,7 +194,7 @@ Column {
           Rectangle {
             anchors.centerIn: parent
             width: Theme.s(8); height: width; radius: width / 2
-            color: row.rest.error && !row.working ? Theme.urgent : row.working ? Theme.accent : Theme.muted
+            color: row.alarm ? Theme.urgent : row.working ? Theme.accent : Theme.muted
             opacity: row.working ? view.pulse : 1
           }
         }
@@ -243,6 +248,19 @@ Column {
                 text: row.context.text
                 font.pixelSize: Theme.fCaption
                 font.features: { "tnum": 1 }
+              }
+              // The pull request, coloured by its checks; a click opens it.
+              Link {
+                id: prLink
+                visible: row.pr !== null
+                y: rowName.baselineOffset - baselineOffset
+                text: row.prNote.text
+                name: Theme.t("a11y.openPr", row.prNote.long)
+                key: "pr|" + row.session.id
+                color: hovered ? Theme.fg : row.prNote.tone === "fail" ? Theme.urgent : row.prNote.tone === "pass" ? Theme.good
+                  : row.prNote.tone === "merged" ? Theme.aside : Theme.muted
+                font.features: { "tnum": 1 }
+                onActivated: view.app.sessions.openPr(row.pr)
               }
               // What a click on the row did before #403: to the session's terminal.
               Link {
@@ -380,7 +398,7 @@ Column {
   ActionButton {
     // (unfolded, "weniger" only stays while there is something to fold again)
     visible: !view.forYou && (view.app.sessions.unfolded
-      ? SessionLogic.overview(view.rows, view.app.now, view.app.sessions.hidden, false, Theme.lang).folded : view.live.folded) > 0
+      ? SessionLogic.overview(view.rows, view.app.now, view.app.sessions.hidden, false, Theme.lang, view.app.sessions.prs).folded : view.live.folded) > 0
     x: Theme.s(4)
     label: view.app.sessions.unfolded ? Theme.t("more.less") : Theme.t("sessions.more", view.live.folded)
     onClicked: { view.app.sessions.unfolded = !view.app.sessions.unfolded; view.app.touch() }

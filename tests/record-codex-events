@@ -5,7 +5,10 @@
 # against a small local stand-in for OpenAI's Responses API that plays a
 # fixed script (no account, no costs): read a file, delete it (asks for
 # permission, a hook allows it the way the island does), create a file with
-# apply_patch, a turn interrupted with Escape, /exit. Your own ~/.codex and
+# apply_patch, a question (request_user_input_async; the answer is the next
+# prompt), a subagent (spawn_agent), in plan mode a question that waits for
+# its answer in the window (request_user_input), a turn interrupted with
+# Escape, /exit. update_plan is gone from Codex's tools (0.179: "unsupported call"). Your own ~/.codex and
 # its hooks stay out of it. The hooks are trusted with the hashes
 # omarchy-buddy-setup writes, so a run also checks those against the
 # installed Codex (else Codex asks "Hooks need review" and the run stops).
@@ -39,6 +42,18 @@ TURNS = {"Lies notiz.txt und lösch sie": [
              {"cmd": "rm notiz.txt", "sandbox_permissions": "require_escalated", "justification": "Datei löschen"},
              {"say": "Erledigt."}],
          "Leg farben.txt an": [{"patch": PATCH}, {"say": "Angelegt."}],
+         "Frag mich": [{"call": "request_user_input_async",
+                        "args": {"questions": [{"title": "Welche Farbe?", "options": ["Rot", "Blau"]}]}},
+                       {"say": "Ich warte auf deine Antwort."}],
+         "Blau": [{"say": "Danke."}],
+         "Hilf mir": [{"call": "spawn_agent", "namespace": "collaboration",
+                       "args": {"task_name": "helfer", "message": "Schau nach"}}, {"say": "Helfer läuft."}],
+         "Schau nach": [{"cmd": "ls", "delay": 2}, {"say": "Hallo vom Helfer."}],
+         "Frag im Plan": [{"call": "request_user_input",
+                           "args": {"questions": [{"id": "farbe", "header": "Farbe", "question": "Welche Farbe?",
+                                                   "options": [{"label": "Rot", "description": "warm"},
+                                                               {"label": "Blau", "description": "kalt"}]}]}},
+                          {"say": "Gefragt."}],
          "Warte": [{"say": "Zu spät.", "delay": 20}]}
 
 DECIDER = r"""#!/usr/bin/env python3
@@ -49,11 +64,14 @@ print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "
 
 
 def step_for(items):
-    """The step for a request's input: its last prompt of ours and how many
-    tool results came since."""
+    """The step for a request's input: its last prompt of ours (for a
+    subagent the task its parent sent) and how many tool results came since."""
     for i in range(len(items) - 1, -1, -1):
         content = items[i].get("content") if items[i].get("role") == "user" else None
         text = content[0].get("text") if isinstance(content, list) and content and isinstance(content[0], dict) else None
+        if items[i].get("type") == "agent_message":
+            text = next((c.get("encrypted_content") for c in items[i].get("content") or []
+                         if isinstance(c, dict) and c.get("type") == "encrypted_content"), None)
         if text in TURNS:
             done = sum(1 for x in items[i:] if x.get("type") in ("function_call_output", "custom_tool_call_output"))
             return TURNS[text][min(done, len(TURNS[text]) - 1)]
@@ -73,7 +91,11 @@ def stand_in():
             count[0] += 1
             s = step_for([i for i in body.get("input") or [] if isinstance(i, dict)])
             time.sleep(s.get("delay", 0))
-            if "patch" in s:
+            if "call" in s:
+                item = {"type": "function_call", "call_id": f"call_{n}", "name": s["call"], "arguments": json.dumps(s["args"])}
+                if "namespace" in s:
+                    item["namespace"] = s["namespace"]
+            elif "patch" in s:
                 item = {"type": "custom_tool_call", "call_id": f"call_{n}", "name": "apply_patch", "input": s["patch"]}
             elif "cmd" in s:
                 args = {k: v for k, v in s.items() if k != "delay"}
@@ -162,6 +184,18 @@ def record(tmp):
         wait_for("Erledigt.", 30)
         say("Leg farben.txt an")
         wait_for("Angelegt.", 30)
+        say("Frag mich")
+        wait_for("Ich warte auf deine Antwort.", 30)
+        say("Blau")
+        wait_for("Danke.", 30)
+        say("Hilf mir")
+        wait_for("Completed `/root/helfer`", 30)
+        subprocess.run(tmux + ["send-keys", "BTab"])  # plan mode
+        wait_for("Plan mode", 10)
+        say("Frag im Plan")
+        wait_for("Question 1/1", 30)
+        subprocess.run(tmux + ["send-keys", "Enter"])  # the first option
+        wait_for("Gefragt.", 30)
         say("Warte")
         time.sleep(4)
         subprocess.run(tmux + ["send-keys", "Escape"])
@@ -174,7 +208,7 @@ def record(tmp):
     events = [json.load(open(p)) for p in sorted(glob.glob(os.path.join(raw, "*.json")))]
     names = {e.get("hook_event_name") for e in events}
     needed = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop",
-              "Interrupt", "SessionEnd"}
+              "Interrupt", "SessionEnd", "SubagentStart", "SubagentStop"}
     if not needed <= names:
         sys.exit(f"Lauf unvollständig ({', '.join(sorted(map(str, names)))}), Testdaten bleiben wie sie sind.")
     # Codex keeps its transcripts in CODEX_HOME.

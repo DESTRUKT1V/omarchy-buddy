@@ -7,6 +7,6 @@ Image {
   width: size; height: size
   sourceSize.width: size * 2; sourceSize.height: size * 2
   fillMode: Image.PreserveAspectFit
-  asynchronous: true
+  asynchronous: !String(source).startsWith("image://")  // #541, omacom/omarchy#16176: image:// off the main thread can crash the shell
   smooth: true
 }

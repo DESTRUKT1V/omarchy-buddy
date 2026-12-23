@@ -295,3 +295,9 @@ test("Leiste ordnen (#184): was das Setup anbietet, sonst sein Grund", () => {
   assert.deepEqual(L.barReply("\n"), { state: "", note: "" })
   assert.deepEqual(L.barReply("shell.json hat eine ungewöhnliche Form\n"), { state: "", note: "shell.json hat eine ungewöhnliche Form" })
 })
+
+test("An wartende Agents erinnern (#547): an, bis man es ausschaltet", () => {
+  assert.equal(L.normalize({}).remindWaiting, true)
+  assert.equal(L.normalize({ remindWaiting: false }).remindWaiting, false)
+  assert.equal(L.normalize({ remindWaiting: "nein" }).remindWaiting, true)
+})

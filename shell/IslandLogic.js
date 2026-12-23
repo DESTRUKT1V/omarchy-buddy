@@ -501,8 +501,10 @@ function newsClick(item, truncated, open, lang) {
   return open ? "fold" : "unfold"
 }
 
-// The label of a news item's action button, "" for none (#169).
+// The label of a news item's action button, "" for none (#169). "window"
+// and "orca" bring the item's terminal up (a waiting agent's reminder, #547).
 function actionLabel(action, lang) {
+  if (action === "window" || action === "orca") return Strings.tl(lang, action === "orca" ? "btn.toOrca" : "btn.toWindow")
   if (!actionCommand(action, "", lang)) return ""
   return Strings.tl(lang, { updates: "btn.update", setup: "btn.setup", "try": "btn.try" }[action] || "btn.investigate")
 }

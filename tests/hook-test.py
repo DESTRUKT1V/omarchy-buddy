@@ -336,6 +336,30 @@ p = start(ask("ExitPlanMode", PLAN)); wait_requests(1, "s2")
 run("--decide", "s2", requests("s2")[0]["id"], "always")
 check("Plan: always gilt nicht", p.communicate(timeout=3)[0] == "")
 
+# 10a. Deny with the user's words, and deny and stop (#548): Claude only.
+for word, text, args, expect in [
+        ("reason", "Nimm  lieber\nrg", [], {"behavior": "deny", "message": "Nimm lieber rg"}),
+        ("stop", "", [], {"behavior": "deny", "message": "Abgelehnt über O-Morchy.", "interrupt": True}),
+        ("reason-stop", "Halt", [], {"behavior": "deny", "message": "Halt", "interrupt": True}),
+        ("reason-stop", "Halt", ["--codex"], {"behavior": "deny", "message": "Abgelehnt über O-Morchy."})]:
+    p = subprocess.Popen([HOOK, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=ENV, text=True)
+    p.stdin.write(json.dumps(ask("Bash", {"command": "ls"}))); p.stdin.close(); wait_requests(1, "s2")
+    run("--decide", "s2", requests("s2")[0]["id"], word, text=text)
+    check(f"Ablehnen {word} {args}", json.loads(p.communicate(timeout=3)[0])["hookSpecificOutput"]["decision"] == expect)
+p = start(ask("Bash", {"command": "ls"})); wait_requests(1, "s2")
+rid, began = requests("s2")[0]["id"], requests("s2")[0]["until"] - requests("s2")[0]["wait"]
+time.sleep(1.1)
+run("--decide", "s2", rid, "hold")
+for _ in range(50):
+    if requests("s2")[0]["wait"] == 300:
+        break
+    time.sleep(0.05)
+check("Grund schreiben: wartet 5 min ab Beginn der Anfrage, Countdown mit (#552)", requests("s2")[0]["wait"] == 300
+      and abs(requests("s2")[0]["until"] - (began + 300)) < 0.01 and p.poll() is None, requests("s2")[0])
+run("--decide", "s2", rid, "reason", text="nein")
+check("… dann abgelehnt mit Grund", json.loads(p.communicate(timeout=3)[0])["hookSpecificOutput"]["decision"]
+      == {"behavior": "deny", "message": "nein"})
+
 # 10b. File changes carry old and new text for the island's diff.
 old_file = os.path.join(RT, "alt.txt")
 with open(old_file, "w") as f:
@@ -397,6 +421,32 @@ run(event=tool("PostToolUse", "t5"))
 check("PostToolUse im nächsten Lauf: working", state()["s3"]["state"] == "working")
 check("Letzter Schritt: die neue Runde beginnt ohne", state()["s3"]["last"] == [])
 check("Schritt-Ring (#403): die neue Runde beginnt ohne", state()["s3"]["trail"] == [])
+
+# 11b. #546: a failed step stays marked in the ring (not one the user stopped);
+#      Claude's Interrupt (2.1.335, recorded with 2.1.353) ends the round as
+#      "interrupted", a late one does not end the next round.
+run(event=tool("PreToolUse", "f1", sid="s3f"))
+run(event=tool("PostToolUseFailure", "f1", sid="s3f", error="Exit code 1", is_interrupt=False))
+run(event=tool("PreToolUse", "f2", sid="s3f"))
+run(event=tool("PostToolUseFailure", "f2", sid="s3f", error="", is_interrupt=True))
+run(event=tool("PreToolUse", "f3", sid="s3f"))
+run(event=tool("PostToolUse", "f3", sid="s3f"))
+check("Fehlgeschlagener Schritt im Ring markiert, abgebrochener und gelungener nicht",
+      [x.get("failed") for x in state()["s3f"]["trail"]] == [True, None, None], f"{state()['s3f']['trail']}")
+run(event=tool("PreToolUse", "f4", sid="s3f", tool_input={"command": "sleep 60"}))
+interrupt = {"session_id": "s3f", "cwd": "/x/proj", "hook_event_name": "Interrupt", "source": "user",
+             "reason": "stop", "via": "terminal", "prompt_id": "p1", "permission_mode": "auto"}
+run(event=interrupt)
+check("Claude-Interrupt: unterbrochen, nichts läuft mehr",
+      state()["s3f"]["state"] == "interrupted" and state()["s3f"]["running"] == [])
+run(event={"session_id": "s3f", "cwd": "/x/proj", "hook_event_name": "UserPromptSubmit", "prompt": "weiter"})
+with open(STATE) as f:
+    raw = json.load(f)
+raw["s3f"]["since"] = time.time() + 60  # the next prompt came after this Interrupt started
+with open(STATE, "w") as f:
+    json.dump(raw, f)
+run(event=interrupt)
+check("spätes Interrupt nach dem nächsten Prompt: arbeitet weiter", state()["s3f"]["state"] == "working")
 
 # 11a. The overview (#403): the last steps as a ring, subagents told apart by
 #      their id, the agent's own list of steps, and where the session works.
@@ -531,8 +581,105 @@ check("SessionStart nach Kompaktierung: bleibt working", state()["s3"]["state"] 
 run(event={"session_id": "s3", "cwd": "/x/proj", "hook_event_name": "SessionStart", "source": "clear"})
 check("SessionStart nach /clear: bereit", state()["s3"]["state"] == "idle")
 
-# 12. API errors and the auto mode's refusals end up as news with a clear text.
+# 11c. #549: Stop keeps the agent's last words (plain, short); Claude's background work
+#      still running makes it "pending" without a pop-up, and the round that starts
+#      when the work ends goes on (its start stays, so its end may pop up).
 NEWS = os.path.join(RT, "state", "omarchy-buddy", "news.json")
+stop9 = lambda tasks, text: run(event={"session_id": "s9", "cwd": "/x/proj", "hook_event_name": "Stop",  # noqa: E731
+                                       "last_assistant_message": text, "background_tasks": tasks, "session_crons": []})
+run(event={"session_id": "s9", "cwd": "/x/proj", "hook_event_name": "UserPromptSubmit", "prompt": "lang"})
+st = state()
+st["s9"]["since"] = since9 = time.time() - 120
+with open(STATE, "w") as f:
+    json.dump(st, f)
+stop9([{"id": "b1", "type": "subagent", "status": "running", "description": "Sleep", "agent_type": "general-purpose"}],
+      "Ich habe den Helfer gestartet.\n\nIch melde mich, sobald `sleep 30` **fertig** ist.")
+check("Stop mit laufendem Subagent: pending, letzter Satz als reiner Text",
+      state()["s9"]["state"] == "pending" and state()["s9"]["reply"] == "Ich melde mich, sobald sleep 30 fertig ist.", f"{state()['s9']}")
+check("Stop mit Hintergrundarbeit: keine Fertigmeldung",
+      not any(str(n.get("key", "")).startswith("done-s9") for n in (json.load(open(NEWS)) if os.path.exists(NEWS) else [])))
+run(event={"session_id": "s9", "cwd": "/x/proj", "hook_event_name": "Notification", "notification_type": "idle_prompt"})
+check("pending: idle_prompt macht nicht fertig", state()["s9"]["state"] == "pending")
+run(event={"session_id": "s9", "cwd": "/x/proj", "hook_event_name": "UserPromptSubmit", "prompt": "<task-notification>b1</task-notification>"})
+check("Ende der Hintergrundarbeit: Runde geht weiter, Start bleibt",
+      state()["s9"]["state"] == "working" and state()["s9"]["since"] == since9 and state()["s9"]["prompt"] == "lang")
+stop9([], "x" * 300)
+check("letzter Satz: gekürzt", state()["s9"]["state"] == "done" and len(state()["s9"]["reply"]) == 160)
+done9 = [n for n in json.load(open(NEWS)) if str(n.get("key", "")).startswith("done-s9")]
+check("Fertigmeldung mit dem letzten Satz statt der Aufgabe", [n["body"] for n in done9] == [state()["s9"]["reply"]], f"{done9}")
+run(event={"session_id": "s9", "cwd": "/x/proj", "hook_event_name": "UserPromptSubmit", "prompt": "neu"})
+check("neuer Prompt: letzter Satz weg", state()["s9"]["reply"] == "")
+# #552: a shell in the background (a dev server) does not hold the round; a question at the end asks.
+def s9_since(seconds):  # (a new start second each: the pop-up's key holds it)
+    st = state()
+    st["s9"]["since"] = time.time() - seconds
+    with open(STATE, "w") as f:
+        json.dump(st, f)
+
+
+s9_since(200)
+stop9([{"id": "b2", "type": "shell", "status": "running", "description": "Dev-Server", "command": "npm run dev"}],
+      "Der Server läuft auf Port 3000.")
+check("nur Hintergrund-Shell: fertig mit Meldung (#552)", state()["s9"]["state"] == "done"
+      and "Der Server läuft auf Port 3000." in [n["body"] for n in json.load(open(NEWS))])
+run(event={"session_id": "s9", "cwd": "/x/proj", "hook_event_name": "UserPromptSubmit", "prompt": "frag"})
+s9_since(300)
+stop9([], "Alles gebaut. Soll ich **mergen?**")
+check("Frage am Ende: fragt dich, keine Fertigmeldung (#552)",
+      [state()["s9"][k] for k in ("state", "tool", "detail")] == ["needs", "AskUserQuestion", "Alles gebaut. Soll ich mergen?"]
+      and "Alles gebaut. Soll ich mergen?" not in [n["body"] for n in json.load(open(NEWS))], f"{state()['s9']}")
+run(event={"session_id": "s9", "cwd": "/x/proj", "hook_event_name": "Notification", "notification_type": "idle_prompt"})
+check("Frage am Ende: idle_prompt lässt sie warten", state()["s9"]["state"] == "needs")
+run(event={"session_id": "s9", "cwd": "/x/proj", "hook_event_name": "UserPromptSubmit", "prompt": "ja"})
+s9_since(400)
+stop9([{"id": "b3", "type": "subagent", "status": "running"}], "Läuft. Soll ich danach weitermachen?")
+check("Frage mit laufendem Subagent: pending, er geht noch weiter", state()["s9"]["state"] == "pending")
+code = ("import sys, json; sys.path.insert(0, sys.argv[1]); import hook; "
+        "print(json.dumps([hook.ends_with_question(x) for x in json.loads(sys.argv[2])]))")
+cases = [("Soll ich?", True), ("Soll ich?\n", True), ("„Soll ich?“", True), ("Soll ich (oder?)", True),
+         ("Passt das? 🙂", True), ("Passt das? 👍🏽", True), ("Ok? 👨‍💻", True), ("*Weiter?*", True), ("Fertig.", False),
+         ("Warum? Weil es geht.", False), ("Siehe `a?b`", False), ("", False), (None, False), ("?!", False)]
+got = json.loads(subprocess.run([sys.executable, "-c", code, os.path.join(os.path.dirname(HOOK), "..", "lib"),
+                                 json.dumps([c for c, _ in cases])], env=ENV, capture_output=True, text=True).stdout or "null")
+check("Fragezeichen-Regel (#552)", got == [e for _, e in cases], [c for (c, e), g in zip(cases, got or []) if e != g])
+
+# 11d. #551: Codex's subagents show from their start until their end, its round
+#      waits for them ("pending"), and the last one ending finishes it; a question
+#      it asked without waiting (request_user_input_async) asks when its round ends.
+ev10 = lambda name, **kw: run("--codex", event=dict({"session_id": "s10", "cwd": "/x/proj", "hook_event_name": name}, **kw))  # noqa: E731
+done10 = lambda: [n for n in (json.load(open(NEWS)) if os.path.exists(NEWS) else []) if str(n.get("key", "")).startswith("done-s10")]  # noqa: E731
+ev10("UserPromptSubmit", prompt="hilf")
+st = state()
+st["s10"]["since"] = time.time() - 120
+with open(STATE, "w") as f:
+    json.dump(st, f)
+ev10("SubagentStart", agent_id="c1", agent_type="default")
+check("Codex-Subagent ab dem Start, Rolle „default“ heißt Subagent",
+      [(x["agent"], x["aid"], x.get("live")) for x in state()["s10"]["last"]] == [("Subagent", "c1", True)], f"{state()['s10']}")
+ev10("Stop", last_assistant_message="Helfer läuft.")
+check("Codex-Stop mit laufendem Subagent: pending, keine Fertigmeldung", state()["s10"]["state"] == "pending" and not done10())
+ev10("SubagentStop", agent_id="c1", agent_type="default")
+check("letzter Subagent endet: fertig, mit Meldung", state()["s10"]["state"] == "done" and state()["s10"]["last"] == []
+      and [n["body"] for n in done10()] == ["Helfer läuft."], f"{done10()}")
+ev10("UserPromptSubmit", prompt="noch einer")
+ev10("SubagentStart", agent_id="c2", agent_type="worker")
+ev10("UserPromptSubmit", prompt="und weiter")
+check("neuer Prompt: laufender Subagent bleibt", [x["aid"] for x in state()["s10"]["last"]] == ["c2"])
+ev10("PreToolUse", tool_name="request_user_input_async", tool_use_id="q1",
+     tool_input={"questions": [{"title": "Welche  Farbe?", "options": ["Rot", "Blau"]}]})
+ev10("PostToolUse", tool_name="request_user_input_async", tool_use_id="q1", tool_response="{\"accepted\":true}")
+check("Frage ohne Warten: läuft nicht als Schritt", state()["s10"]["state"] == "working" and state()["s10"]["running"] == [])
+ev10("PreToolUse", tool_name="Bash", tool_use_id="r1", review_only=True, tool_input={"command": "rm -rf build"})
+check("Codex review_only: kein laufender Schritt, es folgt kein PostToolUse (#552)", state()["s10"]["running"] == [])
+ev10("Stop", last_assistant_message="Welche Farbe?")
+check("Runde endet mit offener Frage: fragt dich", [state()["s10"][k] for k in ("state", "tool", "detail")]
+      == ["needs", "AskUserQuestion", "Welche Farbe?"] and "question" not in state()["s10"])
+ev10("UserPromptSubmit", prompt="Blau")
+check("Antwort als Prompt: arbeitet", state()["s10"]["state"] == "working")
+ev10("Stop", last_assistant_message="Danke.")
+check("danach wieder: pending (Subagent läuft noch)", state()["s10"]["state"] == "pending")
+
+# 12. API errors and the auto mode's refusals end up as news with a clear text.
 run(event={"session_id": "s4", "cwd": "/x/proj", "hook_event_name": "UserPromptSubmit", "prompt": "mach was"})
 run(event={"session_id": "s4", "cwd": "/x/proj", "hook_event_name": "StopFailure", "error": "authentication_failed"})
 s4 = state()["s4"]
@@ -578,6 +725,12 @@ run(event={"session_id": "s4", "cwd": "/x/proj", "hook_event_name": "StopFailure
 news = json.load(open(NEWS))
 check("ohne Text: Sperre nur mit Werkzeug", news[-2]["body"] == "Bash")
 check("ohne Text: Fehler ohne Prompt", news[-1]["body"] == "Im Terminal /login ausführen.")
+run(event={"session_id": "s4", "cwd": "/x/proj", "hook_event_name": "Stop", "last_assistant_message": "Geheime Antwort hier."})
+check("ohne Text: letzter Satz nicht gespeichert (#549)", state()["s4"]["reply"] == "")
+run(event={"session_id": "s4", "cwd": "/x/proj", "hook_event_name": "UserPromptSubmit", "prompt": "geheim"})
+run(event={"session_id": "s4", "cwd": "/x/proj", "hook_event_name": "Stop", "last_assistant_message": "Geheime Frage?"})
+check("ohne Text: Frage am Ende fragt trotzdem, ohne ihren Text (#552)",
+      [state()["s4"][k] for k in ("state", "tool", "detail", "reply")] == ["needs", "AskUserQuestion", "", ""])
 count = len(news)
 history("off")
 check("gar nicht: news.json auf der Platte leer, alles im Speicher",
@@ -880,6 +1033,48 @@ time.sleep(0.3)
 got = state()
 check("Agent aus (#158): Cursor, Codex, Gemini hinterlassen nichts, Claude bleibt an",
       not any(k in got for k in ("off-cursor", "off-codex", "off-gemini")) and "on-claude" in got)
+
+# 20. #547: since when a session waits; --prune reminds once after 5 min.
+note = {"hook_event_name": "Notification", "session_id": "w1", "cwd": "/x/proj",
+        "notification_type": "permission_prompt", "message": "Claude needs your permission to use Bash"}
+run(event=note)
+first = state()["w1"]["waits_since"]
+run(event=note)
+check("Wartezeit: ab der ersten Rückfrage", state()["w1"]["waits_since"] == first)
+reminders = lambda: [i for i in json.load(open(NEWS)) if i.get("key", "").startswith("remind-w1-")]  # noqa: E731
+
+
+def waited(seconds):
+    data = state()
+    data["w1"]["waits_since"] = time.time() - seconds
+    data["w1"].pop("pid", None)
+    data["w1"].pop("window", None)
+    with open(STATE, "w") as f:
+        json.dump(data, f)
+
+
+waited(240)
+run("--prune")
+check("Erinnerung: nicht vor 5 min", reminders() == [])
+waited(301)
+run("--prune")
+run("--prune")
+got = reminders()
+check("Erinnerung: genau einmal, nur als Pop-up, mit Knopf zum Terminal",
+      [(i["title"], i["body"], i.get("popup_only"), i.get("action")) for i in got]
+      == [("Claude wartet seit 5 min auf dich", "In proj: Freigabe für Bash im Terminal", True, "orca")])
+run(event={"hook_event_name": "SessionEnd", "session_id": "w1"})
+# … also for a question it ended its round with (#552)
+run(event={"session_id": "w2", "cwd": "/x/proj", "hook_event_name": "Stop", "last_assistant_message": "Soll ich mergen?"})
+data = state()
+data["w2"]["waits_since"] = time.time() - 301
+data["w2"].pop("pid", None)
+with open(STATE, "w") as f:
+    json.dump(data, f)
+run("--prune")
+check("Erinnerung auch an eine Frage am Ende (#552)", [(i["title"], i["body"]) for i in json.load(open(NEWS))
+      if i.get("key", "").startswith("remind-w2-")] == [("Claude wartet seit 5 min auf dich", "In proj: Soll ich mergen?")])
+run(event={"hook_event_name": "SessionEnd", "session_id": "w2"})
 
 import texts  # noqa: E402
 check("Texte: gleiche Schlüssel", texts.TEXTS["de"].keys() == texts.TEXTS["en"].keys())

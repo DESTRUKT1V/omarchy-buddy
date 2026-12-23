@@ -365,3 +365,10 @@ test("Erste Minuten: Pop-ups mit Knopf, bleiben stehen, nie in popups.json", () 
   const kept = t("k", { sticky: true, key: "k" })
   assert.deepEqual(L.storedSticky([setup, kept, hello], "full"), [kept])
 })
+
+test("Erinnerung an einen wartenden Agent (#547): nicht im Ruhemodus und beim Teilen", () => {
+  assert.equal(L.quietReminder({ key: "remind-s1-100" }, true), true)
+  assert.equal(L.quietReminder({ key: "remind-s1-100" }, false), false)
+  assert.equal(L.quietReminder({ key: "done-s1-100" }, true), false, "andere Meldungen wie bisher")
+  assert.equal(L.quietReminder({}, true), false)
+})

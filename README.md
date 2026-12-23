@@ -1,5 +1,24 @@
 # Omarchy-Buddy
 
+**Your coding agents at a glance:** Omarchy-Buddy shows what Claude Code,
+Codex and your other coding agents are doing and what they need from you,
+right in [Omarchy](https://omarchy.org)'s bar.
+
+<!-- Clip (at most 10 s, docs/bilder/clip.webp): an agent asks, you answer
+with one click. Until it is recorded, this still stands in for it. -->
+![Claude asks to run a command: allow, deny or jump to its window, with a countdown](docs/bilder/3-anfrage.webp)
+
+    omarchy plugin add https://github.com/DESTRUKT1V/omarchy-buddy.git --enable
+
+Then four prompts. Needs Omarchy 4.0 or later; details under
+[Install](#install).
+
+Allow, deny, answer questions and approve plans in the island under the bar,
+or jump to the agent's terminal. On top of that it takes over the desktop's
+notifications and brings news: updates, GitHub, Uptime Kuma.
+
+## About
+
 O-Morchy, a small pixel buddy in [Omarchy](https://omarchy.org)'s bar beside
 the clock, with an island that opens under it like an Omarchy pop-up. It puts your Claude Code sessions (allow, deny, answer
 questions, approve plans, jump to the terminal), news about your system and
@@ -17,13 +36,11 @@ Versions: see the [changelog](CHANGELOG.md).
 
 ![Hovering O-Morchy peeks what runs and what is new](docs/bilder/2-peek.webp)
 
-![Claude asks to run a command: allow, deny or jump to its window, with a countdown](docs/bilder/3-anfrage.webp)
-
 ![The big view: agents, messages and news](docs/bilder/4-gross.webp)
 
-Bar, peek, a request, the big view (demo data from `tests/looks`).
+Bar, peek, the big view; the request above (demo data from `tests/looks`).
 
-**In one sentence:** a Dynamic-Island-style pop-out for Omarchy/Hyprland,
+**Technically:** a Dynamic-Island-style pop-out for Omarchy/Hyprland,
 built as a Quickshell plugin, that is your companion for Claude Code, the
 desktop's only notification server, a news feed, a music player and an update
 checker.
@@ -39,9 +56,11 @@ Overview: [Features](#features) · [Architecture](#architecture) ·
 - **Claude Code in the island**: allow, always allow or deny permission
   requests, answer AskUserQuestion, approve or revise plans, jump to the
   session's terminal (also Orca panes). A countdown hands the request back to
-  the terminal if you don't answer.
+  the terminal if you don't answer. Deny with a reason or "Deny and stop".
 - **Codex too**: Codex CLI sessions show up like Claude's (state, ticker,
   done pop-up, allow or deny its permission requests), with Codex's mark.
+  Its questions show as "asking you" (you answer in its terminal), its
+  subagents from their start (Codex 0.179.0 or later).
 - **Gemini CLI, Crush, Grok, Cursor CLI and GitHub Copilot CLI**: state,
   ticker, done pop-up and "needs you" with what they ask; the answer stays in
   their terminal (their hooks cannot answer).
@@ -56,7 +75,11 @@ Overview: [Features](#features) · [Architecture](#architecture) ·
   real program yet (Cursor, Copilot, Muse and Omarchy 4.5's six) say "not
   tried yet".
 - **Session list**: every running session with its state, the tool running
-  right now (ticker) and the context use.
+  right now (ticker) and the context use; since when it waits for you, the
+  agent's last sentence when it is done, "asking you" when that is a
+  question, and its branch's pull request with the checks (`gh`).
+- **One reminder**: an agent that has waited 5 minutes for you brings one
+  pop-up (can be switched off).
 - **For you**: at the top of the open view what you can act on now (agents
   waiting for you, mail, chats, event reminders, critical notifications and
   problems in the news), the rest below it. Each stays until you click it or
@@ -204,7 +227,8 @@ The source tree is described under [Development](#development).
   so showing a plan never loads anything from the net; only `http(s)` and
   `mailto` links open.
 - The history setting (full / no text / off) also covers news and critical
-  pop-ups; with "off" nothing goes to disk.
+  pop-ups; with "off" nothing goes to disk. An agent's last sentence is
+  treated like your task: with "no text" it is not saved.
 - A music player's cover from the net never goes straight to Qt, which would
   read the answer whole: `omarchy-buddy-cover` fetches it (https only, also
   after at most 3 redirects, at most 4 MiB within 10 s, PNG/JPEG/WebP of at
@@ -217,6 +241,12 @@ The source tree is described under [Development](#development).
   mirrors and, if you set one, your Uptime Kuma status page. Update checks are
   read-only and run without root. Nothing about you or your sessions leaves
   the machine.
+- For the pull request beside an agent's branch, `omarchy-buddy-prs` runs
+  `gh pr view` only for a repository whose `origin` is on github.com,
+  never inside the repository (from `/` with `--repo`), at most 12 branches
+  per run, each answer at most 64 KiB within 15 s.
+- The setup runs `claude --version` and `codex --version` to know which
+  hook events the installed versions have.
 
 Details: [Notifications → Privacy](#notifications).
 
@@ -286,9 +316,10 @@ Requirements:
   marks (all part of Omarchy).
 - Optional: Claude Code, Codex or another supported agent; without one the
   island only does notifications and news. If you install an agent later, run
-  `omarchy-buddy-setup` once more. `gh` (signed in) for GitHub news.
+  `omarchy-buddy-setup` once more. `gh` (signed in) for GitHub news and
+  the pull request beside an agent's branch.
 
-One command plus one click:
+One command, then four steps:
 
     omarchy plugin add https://github.com/DESTRUKT1V/omarchy-buddy.git --enable
 
@@ -364,7 +395,7 @@ says how and lists the agents the setup found.
 
 ### Installation auf Deutsch
 
-Den Befehl oben unter „Install“ ausführen (ein Befehl und ein Klick), die
+Den Befehl oben unter „Install“ ausführen (ein Befehl, dann vier Handgriffe), die
 Sicherheitsfrage bestätigen und bei „Place io.github.destrukt1v.omarchy-buddy in which bar
 section?“ Enter drücken (Mitte, neben der Uhr). O-Morchy meldet sich mit „Noch ein
 Schritt“ – auf **Einrichten** klicken. Das Setup läuft in Omarchys
@@ -407,10 +438,11 @@ Only running `omarchy plugin remove` leaves Omarchy's notifications off
 
 ## Claude in the island
 
-Codex sessions get the same, minus what Codex does not have: no questions,
-no plans, no "Always allow" (a Codex hook can only allow or deny). Its file
-changes (apply_patch) show as a diff. Escape in Codex shows "interrupted"
-until the next prompt. Every card names its agent, and "needs you" shows the
+Codex sessions get the same, minus what Codex does not have: no plans, no
+"Always allow", no reason or stop with a denial (a Codex hook can only allow
+or deny). Its questions show as "asking you" with the question, answered in
+its terminal. Its file changes (apply_patch) show as a diff. Escape in Codex
+shows "interrupted" until the next prompt. Every card names its agent, and "needs you" shows the
 asking agent's logo.
 
 Gemini CLI, Crush, Grok, Cursor CLI and GitHub Copilot CLI show state,
@@ -431,10 +463,24 @@ within 30 s the terminal is where you answer. Oh My Pi's requests show as
   you are looking at that terminal). It stays until you touch mouse or
   keyboard after it appeared, then runs out. A finished run is no news item
   and never unread: "done" stays on its card in the big view (after 10 min
-  "ready"). Claude sends no hook event on
-  Escape, so a session without events for three minutes shows as
-  "quiet for … min" (later for a command with its own timeout).
+  "ready"). The pop-up and the resting row ("Reply: …") show the agent's
+  last sentence (plain text, at most 160 characters). If it ends with "?",
+  they say "asking you" instead and the session waits for you (after 2 min
+  no longer red: "asking you for N min"); a polite question counts too.
+  While a subagent still runs, the row says "waiting for background work"
+  and the pop-up waits. Escape shows "interrupted" at once with Claude Code
+  2.1.335 or later (run `omarchy-buddy-setup` again after updating Claude);
+  older versions send no event, so a session without events for three
+  minutes shows as "quiet for … min" (later for a command with its own
+  timeout).
 - **Permissions**: Allow, Always allow, Deny (30 s, then the terminal asks).
+  "Deny with reason …" opens a field: your sentence goes to Claude with the
+  denial, "Deny and stop" there also ends its turn (with the field open up
+  to 300 s from the start of the request).
+- **Reminder**: every waiting request and its row say since when ("waiting
+  for 6 min"). After 5 minutes without an answer one pop-up says so, with
+  "To the window"; not in Do not disturb, while sharing or when its terminal
+  is in front. Settings → "Remind me of waiting agents" switches it off.
   Every request (permission, question, plan) is shown in the island, even
   while you look at the session's terminal; the terminal shows it after the
   countdown or at once when you choose "To the window".
@@ -482,9 +528,14 @@ within 30 s the terminal is where you answer. Oh My Pi's requests show as
   3 agents, 2 working") and its worktrees are indented. A working session is
   marked and says its task (your last prompt, its first sentence), "Step 3 of
   5: …" when the agent keeps a list of steps of its own (a tool whose input
-  holds `todos` or `plan` entries with a status), what it does right now and
+  holds `todos` or `plan` entries with a status; Codex 0.179 has no such
+  list any more), what it does right now and
   its subagents with their steps; a resting one is one grey line ("done for
-  12 min"). A click on a row unfolds its last five steps (kept in
+  12 min"). A branch with a pull request on GitHub shows "#40 failed",
+  "running", "passed" or "merged" (a click opens it; failed checks count as
+  "needs you" in the heading); `gh` signed in, `origin` on github.com, not
+  `main` or `master`, asked every 2 min. A click on a row unfolds its last
+  five steps, failed ones as "failed: …" (kept in
   `state.json` until your next prompt), the arrow beside "×" jumps to its
   terminal, "×" hides it until its next hook event. From the 8th row on the
   resting ones fold behind "+N more". A session without
@@ -540,7 +591,7 @@ from your terminal by itself, not even for a request. There are no shortcuts.
 ## Settings
 
 The gear in the big view opens the settings: size, how long pop-ups stay,
-reduce motion (O-Morchy only blinks, views fade instead of growing, the
+the reminder of waiting agents, reduce motion (O-Morchy only blinks, views fade instead of growing, the
 ticker stands still), language, what happens while you
 share the screen, what the history keeps, the agents (a switch for each
 one installed except Claude, which is always on), rules per app
@@ -552,6 +603,7 @@ watches the file and applies changes at once:
     {
       "zoom": 0,                 // 0 = from the pixel density, otherwise fixed from 0.8 to 1.6, e.g. 1.15
       "popupTime": "normal",     // "short" (half as long), "normal", "long" (twice)
+      "remindWaiting": true,     // one pop-up when an agent has waited 5 min for you
       "reduceMotion": false,
       "language": "auto",        // "auto" (Omarchy's language, else LC_ALL, LC_MESSAGES, LANG: de = German, otherwise English), "de", "en"
       "whenSharing": "hide",     // "nothing", "quiet", "hide" (island hidden)
@@ -813,7 +865,8 @@ service runs: `systemctl --user enable --now evolution-alarm-notify`.
 can keep everything (default), no text (only app, sender and time) or nothing
 (history only until the shell restarts, nothing on disk). The same setting
 covers the news and critical pop-ups: with no text, finished Claude runs come
-without the start of your prompt and blocked actions without the command;
+without the start of your prompt or the agent's last sentence and blocked
+actions without the command;
 with nothing, `news.json` lives in `$XDG_RUNTIME_DIR/omarchy-buddy` (memory,
 gone after logout) and critical pop-ups don't survive a shell restart. While you share
 the screen the island is hidden by default; pop-ups wait until you stop,
@@ -888,6 +941,7 @@ goes live only with the next `--stable`.
 | `lib/updates.py`, `lib/gitwatch.py`, `bin/omarchy-buddy-update` | which updates wait (for the feed) and the terminal that installs them; `lib/orca.py` only reads Orca's version |
 | `bin/omarchy-buddy-check`, `hooks/post-update` | check after Omarchy updates, fallback |
 | `bin/omarchy-buddy-crash`, `hooks/battery-low` | "Investigate" on a crash item; Omarchy's low-battery hook → news |
+| `bin/omarchy-buddy-prs`, `shell/PrLogic.js` | the pull request of each branch under "Agents" and its checks (`gh pr view`, every 2 min while such a branch is shown; only github.com origins, gh never runs inside the repository) |
 | `bin/omarchy-buddy-cover`, `shell/theme/Covers.qml` | a player's cover from the net, bounded (https, bytes, time, pixels) → a private file for the island |
 | `bin/omarchy-buddy-analyze` | "Ask AI" on a critical notification: the notification (stdin) → a private file → `omarchy-agent` |
 | `lib/buddy.py`, `lib/texts.py` | paths; texts of the scripts (EN/DE) |

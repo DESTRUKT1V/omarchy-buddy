@@ -9,6 +9,7 @@ Label {
   property string name: text
   property real reach: Theme.s(6)
   property alias key: area.key
+  readonly property alias hovered: area.containsMouse
   signal activated()
   font.pixelSize: Theme.fCaption
   color: area.containsMouse ? Theme.fg : Theme.muted

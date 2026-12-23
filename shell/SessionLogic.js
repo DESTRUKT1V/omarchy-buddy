@@ -1,11 +1,12 @@
 .pragma library
 .import "Strings.js" as Strings
+.import "PrLogic.js" as PrLogic
 
 // Claude and Codex sessions as omarchy-buddy-hook writes them to
 // state.json: reading the file and what state a session is in right now. Pure functions (no
 // Quickshell, no QML), so tests/*.test.js can load this file in Node.
 
-var stateOrder = { needs: 0, done: 1, asked: 2, working: 3, stale: 4, interrupted: 5, idle: 6 }
+var stateOrder = { needs: 0, done: 1, asked: 2, working: 3, pending: 4, stale: 5, interrupted: 6, idle: 7 }
 
 // The agents the hook knows (its "agent" field): name and mark (Nerd Font
 // glyph; Codicons cod-claude, cod-openai, cod-copilot, Material
@@ -71,7 +72,7 @@ function parseSessions(raw, now) {
     list.push({ id: id, state: String(s.state || "idle"), cwd: cwd, agent: agent,
                 name: cwd.replace(/\/+$/, "").split("/").pop() || cwd || agentName(agent),
                 tool: String(s.tool || ""), detail: String(s.detail || ""),
-                prompt: String(s.prompt || ""), error: s.error === true, errorText: String(s.error_text || ""),
+                prompt: String(s.prompt || ""), reply: String(s.reply || ""), error: s.error === true, errorText: String(s.error_text || ""),
                 running: parseRunning(s.running), last: parseRunning(s.last), orca: s.orca === true,
                 // (#403; records from before it have no root: the folder is the project)
                 root: String(s.root || cwd).replace(/\/+$/, ""), worktree: s.worktree === true, checkout: String(s.checkout || ""),
@@ -79,7 +80,7 @@ function parseSessions(raw, now) {
                 orca_terminal: String(s.orca_terminal || ""), orca_pane: String(s.orca_pane || ""),
                 requests: parseRequests(s.requests), window: String(s.window || ""),
                 pid: Number(s.pid || 0), started: Number(s.started || 0), origin: String(s.origin || ""),
-                updated: Number(s.updated || 0), since: Number(s.since || 0) })
+                updated: Number(s.updated || 0), since: Number(s.since || 0), waitsSince: Number(s.waits_since || 0) })
   }
   return sortSessions(list, now)
 }
@@ -138,7 +139,8 @@ function parseRunning(list) {
   return list.map(function(r) {
     r = r || {}
     return { id: String(r.id || ""), tool: String(r.tool || ""), detail: String(r.detail || ""),
-             agent: String(r.agent || ""), aid: String(r.aid || ""), at: Number(r.at || 0), timeout: Number(r.timeout) || 0 }
+             agent: String(r.agent || ""), aid: String(r.aid || ""), at: Number(r.at || 0), timeout: Number(r.timeout) || 0,
+             failed: r.failed === true, live: r.live === true }
   })
 }
 
@@ -156,9 +158,10 @@ function liveRequests(s, now) {
   return s.requests.filter(function(r) { return r.until > now })
 }
 
-// How long a working session may go without a hook event. Escape fires
-// no hook at all (no Stop, no PostToolUse, no idle_prompt), so silence is
-// the only sign of it. Claude rarely goes three minutes without one; a
+// How long a working session may go without a hook event. Before Claude
+// Code 2.1.335 Escape fired no hook at all (since then Interrupt, see the
+// setup), so silence is the only sign of it there; it also catches a hung
+// agent. Claude rarely goes three minutes without one; a
 // tool with a longer timeout (Bash up to 10 min) gets its timeout plus a
 // minute.
 function quietLimit(s) {
@@ -168,8 +171,10 @@ function quietLimit(s) {
 }
 
 // A working session that went quiet was most likely interrupted
-// (quietLimit); "fertig" fades to "bereit" after ten minutes. Codex says
-// when it was interrupted ("interrupted", until the next prompt).
+// (quietLimit); "fertig" fades to "bereit" after ten minutes. Codex and
+// Claude since 2.1.335 say when it was interrupted ("interrupted", until
+// the next prompt). "pending": Claude ended its round but background work
+// runs on (#549); it stays so until the agent goes on.
 // An open request always counts. A terminal prompt with no hook event for
 // two minutes was most likely answered there (denied, Escape): it leaves
 // the alarm and only stays in the list as "asked".
@@ -199,10 +204,12 @@ function shown(s, now, hidden) {
 // indented; a single session needs no heading, its row says the project.
 // A long list folds: from the 8th row on, the resting ones wait behind
 // "+N weitere" (all: every one is shown).
+// A resting session whose pull request has red checks counts as
+// "braucht dich" in the summary, not as resting (prs: PrLogic.parse, #550).
 // → { working, resting, summary, folded, items: [{ kind: "project", key, name, note }
 //     | { kind: "row", key, session, working, child, name, role }] }
 var foldFrom = 7
-function overview(sessions, now, hidden, all, lang) {
+function overview(sessions, now, hidden, all, lang, prs) {
   var groups = {}, keys = [], i, j
   for (i = 0; i < sessions.length; i++) {
     var s = sessions[i], st = stateOf(s, now)
@@ -216,7 +223,7 @@ function overview(sessions, now, hidden, all, lang) {
   var list = keys.map(function(k) { return groups[k] }).sort(function(a, b) {
     return ((b.working > 0) - (a.working > 0)) || byName(a.name, b.name) || byName(a.key, b.key)
   })
-  var items = [], pos = 0, folded = 0, working = 0, resting = 0
+  var items = [], pos = 0, folded = 0, working = 0, resting = 0, needs = 0
   for (i = 0; i < list.length; i++) {
     var g = list[i], grouped = g.rows.length > 1, head = null
     var trees = g.rows.some(function(r) { return r.session.worktree })
@@ -226,7 +233,7 @@ function overview(sessions, now, hidden, all, lang) {
     })
     for (j = 0; j < g.rows.length; j++) {
       var r = g.rows[j]
-      if (r.working) working++; else resting++
+      if (r.working) working++; else if (PrLogic.needsYou(PrLogic.find(prs, r.session))) needs++; else resting++
       if (pos++ >= foldFrom && !r.working && !all) { folded++; continue }
       if (grouped && !head) {
         head = { kind: "project", key: "project|" + g.key, name: g.name,
@@ -239,6 +246,7 @@ function overview(sessions, now, hidden, all, lang) {
   }
   var parts = []
   if (working) parts.push(countText("agents.working", working, lang))
+  if (needs) parts.push(Strings.tl(lang, "sum.needs", needs))
   if (resting) parts.push(countText("agents.resting", resting, lang))
   return { working: working, resting: resting, summary: parts.join(", "), folded: folded, items: items }
 }
@@ -299,7 +307,8 @@ function nowText(s, now, lang) {
 
 // The session's subagents: one per id with the step it runs, else the one
 // it finished last; the running ones first. One that was quiet for subQuiet
-// seconds is taken as gone (agents that do not say when a subagent ends).
+// seconds is taken as gone (agents that do not say when a subagent ends);
+// a "live" one (Codex said it started, #551) stays until it ends.
 var subQuiet = 180
 function subagents(s, now) {
   var by = {}, order = []
@@ -310,7 +319,7 @@ function subagents(s, now) {
     by[key] = { name: x.agent, step: x, running: running }
   }
   var i
-  for (i = 0; i < (s.last || []).length; i++) if (!(s.last[i].at > 0) || now - s.last[i].at <= subQuiet) put(s.last[i], false)
+  for (i = 0; i < (s.last || []).length; i++) if (s.last[i].live || !(s.last[i].at > 0) || now - s.last[i].at <= subQuiet) put(s.last[i], false)
   for (i = 0; i < s.running.length; i++) put(s.running[i], true)
   var list = order.map(function(k) { return by[k] })
   return list.filter(function(x) { return x.running }).concat(list.filter(function(x) { return !x.running }))
@@ -325,16 +334,20 @@ function subagentsText(s, now, lang) {
   return list.length === 1 ? Strings.tl(lang, "subs.one", parts[0]) : Strings.tl(lang, "subs.many", list.length, parts.join(" · "))
 }
 
-// One step with who did it: "liest a.js", a subagent's "Explore liest a.js".
+// One step with who did it: "liest a.js", a subagent's "Explore liest a.js";
+// one that has just started and runs no tool yet "überlegt …".
 function stepLine(step, lang) {
-  var text = toolText({ tool: step.tool, detail: step.detail, agent: "" }, lang)
+  var text = step.tool ? toolText({ tool: step.tool, detail: step.detail, agent: "" }, lang) : Strings.tl(lang, "work.thinking")
   return step.agent && step.agent !== "Subagent" ? step.agent + " " + text : step.agent ? Strings.tl(lang, "ask.sub") + " " + text : text
 }
 
-// The row unfolded: the session's last steps (the hook's ring), newest first.
+// The row unfolded: the session's last steps (the hook's ring), newest first;
+// a failed one says so in front (a long line is cut at its end).
 var trailShown = 5
 function trailLines(s, lang) {
-  return (s.trail || []).slice(-trailShown).reverse().map(function(x) { return stepLine(x, lang) })
+  return (s.trail || []).slice(-trailShown).reverse().map(function(x) {
+    return x.failed ? Strings.tl(lang, "row.failed", stepLine(x, lang)) : stepLine(x, lang)
+  })
 }
 
 // Right in a working row's head: since when.
@@ -350,14 +363,39 @@ function restText(s, now, lang) {
   if (s.error && (st === "done" || st === "idle")) return { text: s.errorText || Strings.tl(lang, "state.apiError"), error: true }
   var text = st === "done" || (st === "idle" && s.state === "done") ? (min < 1 ? Strings.tl(lang, "rest.done.new") : Strings.tl(lang, "rest.done", min))
     : st === "stale" ? Strings.tl(lang, "rest.stale", min)
+    : st === "asked" ? askedText(s, now, lang)
     : Strings.hasIn(lang, "rest." + st) ? Strings.tl(lang, "rest." + st) : st
   return { text: text, error: false }
 }
 
-// A resting row's one line of detail: what it may be asking in its terminal, else its task.
+// An open terminal prompt left the alarm after two minutes: it may have been answered there.
+// A question (at the round's end, #552, or in the agent's window) waits for sure (#553).
+function askedText(s, now, lang) {
+  var key = s.tool === "AskUserQuestion" ? "rest.asks" : "rest.asked"
+  var min = s.waitsSince > 0 ? Math.floor(Math.max(0, now - s.waitsSince) / 60) : 0
+  return min < 1 ? Strings.tl(lang, key) : Strings.tl(lang, key + ".min", min)
+}
+
+// A resting row's one line of detail: what it may be asking in its terminal, else
+// the agent's last words of its round (#549), else its task.
 function restDetail(s, now, lang) {
-  if (stateOf(s, now) === "asked") return (s.tool ? s.tool + ": " : "") + s.detail
+  if (stateOf(s, now) === "asked") return s.tool === "AskUserQuestion" ? lastQuestion(s.detail) : (s.tool ? s.tool + ": " : "") + s.detail
+  if (s.reply) return Strings.tl(lang, "row.reply", s.reply)
   return s.prompt ? Strings.tl(lang, "quote", taskShort(s.prompt)) : ""
+}
+
+// The question alone, without the sentence before it the hook keeps for short
+// questions (#555): the narrow row would cut the question off. A sentence ends
+// after a word of 3+ letters and ".!?" (maybe a closing quote), the next starts
+// with a capital; known abbreviations do not end one. In doubt the whole text.
+var abbreviations = /^(bzw|usw|inkl|exkl|ggf|evtl|vgl|bspw|zzgl|etc|sog|ca)$/i
+function lastQuestion(text) {
+  text = text || ""
+  if (!/\?[^A-Za-z0-9\u00C0-\u024F]*$/.test(text)) return text
+  var re = /([^\s.!?„“”"'»«]{3,})[.!?][“”"'»«]?\s+(?=[„“"'»«(]*(\S))/g, start = 0, m
+  while ((m = re.exec(text)))
+    if (!abbreviations.test(m[1]) && m[2] !== m[2].toLowerCase()) start = re.lastIndex
+  return text.slice(start)
 }
 
 // The context window beside it, wherever the island knows it; warn from contextFrom on (as the request card, #399).
@@ -595,9 +633,9 @@ function slideDir(stack, fromKey, toKey) {
 
 // The card's three context lines (#398); "" for one that has nothing to say.
 // Who asks: the agent, its main session or a subagent, and since when it
-// works on the task (a permission: it goes on right after) or waits (a
-// question, a plan, a prompt in the terminal). Terminal prompts do not say
-// who in the session asks.
+// waits (#547: its request, else since the session began to wait; records
+// from before it: its last hook event). Terminal prompts do not say who in
+// the session asks.
 // In three pieces (#399), so a line too long cuts the name and not what
 // follows: who, since when, and how full the session's context is (always,
 // where the island knows it; `warn` from where the row under "Agents" starts
@@ -605,11 +643,10 @@ function slideDir(stack, fromKey, toKey) {
 function askWho(ask, now, lang, usage) {
   var s = ask.session, r = ask.request, who = [agentName(s.agent)], since = ""
   if (r) who.push(!r.agent ? Strings.tl(lang, "ask.main") : r.agent === "Subagent" ? Strings.tl(lang, "ask.sub") : Strings.tl(lang, "ask.subNamed", r.agent))
-  var works = !!r && r.kind === "permission"
-  var from = works ? s.since : r ? r.until - r.wait : s.updated
+  var from = r ? r.until - r.wait : s.waitsSince || s.updated
   if (from > 0) {
-    var d = Math.max(0, Math.floor(now - from)), key = works ? "ask.works" : "ask.waits"
-    since = " · " + (d < 60 ? Strings.tl(lang, key, d) : Strings.tl(lang, key + ".min", Math.floor(d / 60)))
+    var d = Math.max(0, Math.floor(now - from))
+    since = " · " + (d < 60 ? Strings.tl(lang, "ask.waits", d) : Strings.tl(lang, "ask.waits.min", Math.floor(d / 60)))
   }
   var u = usage && usage.sessions[s.id], full = u ? u.context : 0
   return { who: who.join(" · "), since: since, warn: full >= contextFrom,
@@ -627,7 +664,7 @@ function askTask(ask, lang) {
 // terminal the session's newest.
 function askLast(ask, lang) {
   var list = ask.session.last || [], r = ask.request, step = null
-  for (var i = 0; i < list.length; i++) if (!r || list[i].agent === r.agent) step = list[i]
+  for (var i = 0; i < list.length; i++) if (list[i].tool && (!r || list[i].agent === r.agent)) step = list[i]
   return step ? Strings.tl(lang, "ask.last", toolText({ tool: step.tool, detail: step.detail, agent: "" }, lang)) : ""
 }
 
@@ -635,8 +672,12 @@ function askLast(ask, lang) {
 function confirmKey(kind, decision) {
   if (kind === "question") return "done.answer"
   if (kind === "plan") return decision === "revise" ? "done.revise" : "done.approve"
-  return decision === "always" ? "done.always" : decision === "deny" ? "done.deny" : "done.allow"
+  return decision === "always" ? "done.always" : decision === "deny" ? "done.deny" : decision === "stop" ? "done.stop" : "done.allow"
 }
+
+// Deny with the user's words, or deny and stop the turn (#548): Claude takes
+// both in its PermissionRequest answer; Codex fails closed on them.
+function denyWithWords(s, r) { return !!r && r.kind === "permission" && s.agent === "claude" }
 
 // A sideways swipe on the touchpad pages (#398). Wheel events come in many
 // small steps: they add up while they point sideways and the same way, and
@@ -662,6 +703,7 @@ function askText(ask, lang) {
   if (r && r.kind === "plan") return Strings.tl(lang, "ask.plan", r.detail)
   if (r) return (r.tool ? r.tool + ": " : "") + r.detail
   var s = ask && ask.session
+  if (asksQuestion(ask)) return s.detail
   return s && s.detail ? (s.tool ? s.tool + ": " : "") + s.detail : ""
 }
 
@@ -683,9 +725,15 @@ function statesOf(sessions) {
   return states
 }
 
+// A question asked in the agent's window, not here: Codex's (#551), or
+// Claude's while the island was not running.
+function asksQuestion(ask) {
+  return !!ask && !ask.request && !!ask.session && ask.session.tool === "AskUserQuestion"
+}
+
 // What the needs view says next to the session's name.
 function askLabel(ask, lang) {
-  var kind = ask && ask.request ? ask.request.kind : ""
+  var kind = ask && ask.request ? ask.request.kind : asksQuestion(ask) ? "question" : ""
   return Strings.tl(lang, kind === "question" ? "ask.question" : kind === "plan" ? "ask.planLabel" : "ask.needs")
 }
 

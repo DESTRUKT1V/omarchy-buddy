@@ -217,12 +217,18 @@ Scope {
   }
 
   // Click on a notification: its own command, its default action, or else
-  // the app's window. Then it is done.
+  // the app's window, or the app started (NoteLogic.focusArgv). Then it is done.
   function activateNote(item) {
-    var argv = NoteLogic.execArgv(item.exec)
+    var argv = NoteLogic.execArgv(item.exec) || (invokeAction(item, "default") ? null : NoteLogic.focusArgv(
+      app.omarchyBin + "omarchy-hyprland-focus-app", item.app, desktopEntry(item.entry, item.app)))
     if (argv) Quickshell.execDetached(argv)
-    else if (!invokeAction(item, "default") && item.app) Quickshell.execDetached([app.omarchyBin + "omarchy-hyprland-focus-app", item.app])
     finishNote(item)
+  }
+
+  // The .desktop of a sender: its own entry hint, else found by its name.
+  function desktopEntry(entry, name) {
+    return (entry ? DesktopEntries.heuristicLookup(String(entry)) : null)
+      || (name ? DesktopEntries.heuristicLookup(String(name)) || NoteLogic.namedEntry(DesktopEntries.applications.values, name) : null)
   }
 
   function invokeAction(item, id) {
@@ -330,11 +336,17 @@ Scope {
     onTriggered: store.finishRemoved()
   }
 
+  // A file that could not be read is never written over (#541): the
+  // history of this session then stays in memory only.
   function loadNotes(raw) {
     if (loaded) return
-    loaded = true
     var list = NoteLogic.restoreHistory(raw)
-    if (list) notes = NoteLogic.capped(notes.concat(list))
+    if (!list) { console.warn("notifications.json is not a list: left as it is"); return }
+    loaded = true
+    notes = NoteLogic.capped(notes.concat(list))
+  }
+  function saveNotes() {
+    if (loaded) notesFile.setText(JSON.stringify(NoteLogic.storedHistory(notes, historyMode)) + "\n")
   }
 
   FileView {
@@ -342,12 +354,15 @@ Scope {
     path: store.app.ready ? store.app.stateDir + "/notifications.json" : ""
     printErrors: false
     onLoaded: store.loadNotes(text())
-    onLoadFailed: store.loadNotes("[]")
+    onLoadFailed: error => { if (error === FileViewError.FileNotFound) store.loadNotes("") }
+    // The shell quits or reloads (omarchy restart shell, qs kill): the last
+    // second is written too, and waited for. A plain SIGTERM skips this.
+    Component.onDestruction: { blockWrites = true; store.saveNotes() }
   }
   Timer {
     id: notesSave
     interval: 1000
-    onTriggered: if (store.loaded) notesFile.setText(JSON.stringify(NoteLogic.storedHistory(store.notes, store.historyMode)) + "\n")
+    onTriggered: store.saveNotes()
   }
   // The user changed what the history keeps: the file follows at once.
   readonly property string historyMode: app.settings.values.history

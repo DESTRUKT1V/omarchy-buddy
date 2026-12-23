@@ -5,7 +5,8 @@ import "../SessionLogic.js" as SessionLogic
 // The answers to one request, by its kind, plus the way to its terminal, or,
 // for a session without a window to go to, the way to end it (after one
 // question, #399):
-//   permission  Erlauben / Immer erlauben / Ablehnen
+//   permission  Erlauben / Immer erlauben / Ablehnen, for Claude also
+//               Mit Grund ablehnen … (a text field and "Ablehnen und stoppen")
 //   question    Antworten (once every question has an answer; with one
 //               question and one choice the option itself answers)
 //   plan        Freigeben + Auto / Freigeben / Überarbeiten … (with a text
@@ -23,11 +24,12 @@ Column {
   readonly property string kind: request ? request.kind : ""
   readonly property string askKey: request ? session.id + "/" + request.id : ""
   readonly property bool revising: kind === "plan" && app.sessions.typingKey === askKey + "|plan"
+  readonly property bool denying: kind === "permission" && app.sessions.typingKey === askKey + "|deny"
   readonly property bool ending: !!session.id && app.sessions.endingKey === session.id
   spacing: Theme.s(6)
 
   Flow {
-    visible: !buttons.revising && !buttons.ending
+    visible: !buttons.revising && !buttons.denying && !buttons.ending
     width: parent.width
     spacing: Theme.s(6)
 
@@ -49,6 +51,12 @@ Column {
       label: Theme.t("btn.deny")
       key: buttons.key("deny")
       onClicked: buttons.app.sessions.decide(buttons.session, buttons.request, "deny")
+    }
+    ActionButton {
+      visible: SessionLogic.denyWithWords(buttons.session, buttons.request)
+      label: Theme.t("btn.denyWhy")
+      key: buttons.key("denyWhy")
+      onClicked: buttons.app.sessions.explainDeny(buttons.session, buttons.request)
     }
 
     ActionButton {
@@ -122,6 +130,15 @@ Column {
     width: parent.width
     hint: Theme.t("revise.hint")
     onAccepted: function(text) { buttons.app.sessions.revisePlan(buttons.session, buttons.request, text) }
+    onCancelled: buttons.app.sessions.typingKey = ""
+  }
+  TypeField {
+    visible: buttons.denying
+    width: parent.width
+    hint: Theme.t("deny.hint")
+    extra: Theme.t("btn.denyStop")
+    onAccepted: function(text) { buttons.app.sessions.denyWith(buttons.session, buttons.request, text, false) }
+    onExtraClicked: function(text) { buttons.app.sessions.denyWith(buttons.session, buttons.request, text, true) }
     onCancelled: buttons.app.sessions.typingKey = ""
   }
 }

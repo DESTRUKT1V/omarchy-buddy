@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Hyprland
 import "SessionLogic.js" as SessionLogic
+import "PrLogic.js" as PrLogic
 import "theme"
 
 // Claude Code sessions and their requests. omarchy-buddy-hook keeps
@@ -155,6 +156,23 @@ Scope {
     answered(session.id + "/" + request.id, SessionLogic.confirmKey("plan", "revise"))
   }
 
+  // "Mit Grund ablehnen …": the text field opens and the hook waits 5 min
+  // instead of 30 s (#548); not through toHook, which closes the field.
+  function explainDeny(session, request) {
+    Quickshell.execDetached([app.hook, "--decide", session.id, request.id, "hold"])
+    typingKey = session.id + "/" + request.id + "|deny"
+    app.touch()
+  }
+
+  // A denial with the user's words; stop: Claude also ends its turn (#548).
+  // Without words no stdin: Quickshell would leave it open and the hook wait.
+  function denyWith(session, request, text, stop) {
+    var words = String(text || "").trim()
+    if (words === "") toHook(["--decide", session.id, request.id, stop ? "stop" : "deny"])
+    else toHook(["--decide", session.id, request.id, stop ? "reason-stop" : "reason"], words)
+    answered(session.id + "/" + request.id, SessionLogic.confirmKey("permission", stop ? "stop" : "deny"))
+  }
+
   // Omarchy's default agent (Omarchy 4.0.6: SUPER+SHIFT+A starts it). Hidden
   // without one or without Omarchy's menu; the menu sets it (and starts it).
   readonly property string defaultAgent: menuPresent ? SessionLogic.defaultAgentName(defaultAgentFile.text()) : ""
@@ -208,6 +226,30 @@ Scope {
     Quickshell.execDetached([app.hook, "--end", session.id])
     endingKey = ""
     app.touch()
+  }
+
+  // The pull requests of the shown branches (#550, PrLogic): asked with gh
+  // (bin/omarchy-buddy-prs) when the branches change and every two minutes
+  // while there are any; a failed run keeps what was known.
+  property var prs: ({})
+  readonly property string prAsk: JSON.stringify(PrLogic.targets(sessions.filter(shown)))
+  onPrAskChanged: if (prAsk !== "[]") prRun.request()
+  function openPr(pr) {
+    Quickshell.execDetached(["xdg-open", pr.url])
+    app.opened = false
+  }
+  Helper {
+    id: prRun
+    argv: [store.app.repo + "/bin/omarchy-buddy-prs"]
+    payload: store.prAsk
+    seconds: 60
+    onDone: (result, output) => { if (result === "ok") store.prs = PrLogic.parse(output) }
+  }
+  Timer {
+    interval: 120000
+    running: store.prAsk !== "[]"
+    repeat: true
+    onTriggered: prRun.request()
   }
 
   function focusSession(session) {

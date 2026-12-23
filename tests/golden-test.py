@@ -34,7 +34,7 @@ def normalize(text):
     # A session in this checkout: its place (#403) differs between the main checkout and a worktree.
     text = re.sub(r'"root": "[^"]*", "worktree": (?:true|false), "checkout": "[^"]*", "branch": "[^"]*", ("cwd": "\$REPO")',
                   r'"root": "$ORT", \1', text)
-    text = re.sub(r'("(?:updated|since|at|until|time|resets)": )-?[0-9.e+]+', r"\1T", text)
+    text = re.sub(r'("(?:updated|since|waits_since|reminded|at|until|time|resets)": )-?[0-9.e+]+', r"\1T", text)
     text = re.sub(r'("pid": )\d+', r"\1P", text)
     text = re.sub(r'("started": )\d+', r"\1S", text)  # a process's start time (#444)
     text = re.sub(r"\b\d+-\d{15,}\b", "R", text)  # request ids
@@ -379,6 +379,10 @@ def built(hook):
         hook.run("PostToolUse danach", event=ev("PostToolUse", tool_name="Read", tool_use_id="t2", tool_input={}))
     hook.ask("Freigabe abgelehnt", ev("PermissionRequest", tool_name="Bash", tool_input=bash,
                                       permission_suggestions=suggestions), decide("deny"))
+    hook.ask("Freigabe abgelehnt mit Grund", ev("PermissionRequest", tool_name="Bash", tool_input=bash,
+                                                permission_suggestions=suggestions), decide("reason", "  nimm   rg "))
+    hook.ask("Freigabe abgelehnt und gestoppt", ev("PermissionRequest", tool_name="Bash", tool_input=bash,
+                                                   permission_suggestions=suggestions), decide("stop"))
     hook.ask("Freigabe immer", ev("PermissionRequest", tool_name="Bash", tool_input=bash,
                                   permission_suggestions=suggestions), decide("always"))
     hook.ask("Freigabe Zum Fenster", ev("PermissionRequest", tool_name="WebFetch", tool_input={"url": "https://x.y", "prompt": "p"},
@@ -599,6 +603,16 @@ def fake_omarchy(name="omarchy", indicators=INDICATORS_QML):
 
 
 OMARCHY = fake_omarchy()
+# A Claude Code that knows Interrupt (#546), whichever one is installed …
+FAKE_CLAUDE = os.path.join(TMP, "fake-claude")
+os.makedirs(FAKE_CLAUDE)
+with open(os.path.join(FAKE_CLAUDE, "claude"), "w") as f:
+    f.write("#!/bin/sh\necho '2.1.335 (Claude Code)'\n")
+os.chmod(os.path.join(FAKE_CLAUDE, "claude"), 0o755)
+# … and a Codex that knows SubagentStart/SubagentStop (#551).
+with open(os.path.join(FAKE_CLAUDE, "codex"), "w") as f:
+    f.write("#!/bin/sh\necho 'codex-cli 0.179.0'\n")
+os.chmod(os.path.join(FAKE_CLAUDE, "codex"), 0o755)
 OMARCHY_45 = fake_omarchy("omarchy-45", INDICATORS_QML_45)
 
 
@@ -606,7 +620,7 @@ class Setup:
     def __init__(self, name, settings=None, shell=None, claude_dir=True):
         self.home = os.path.join(TMP, "setup-" + name)
         os.makedirs(self.home)
-        self.env = sandbox_env(self.home, OMARCHY_PATH=OMARCHY)
+        self.env = sandbox_env(self.home, OMARCHY_PATH=OMARCHY, PATH=FAKE_CLAUDE + os.pathsep + os.environ.get("PATH", ""))
         if claude_dir:
             os.makedirs(os.path.join(self.home, ".claude"))
         if settings is not None:

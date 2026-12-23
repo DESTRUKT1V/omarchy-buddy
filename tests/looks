@@ -63,12 +63,24 @@
 #                        them done, subagents, a list of steps); a row unfolded to
 #                        its last steps; eight sessions (the resting ones fold);
 #                        long names and tasks; only resting ones (done, an error,
-#                        quiet, interrupted), in the theme and a light one
+#                        quiet, interrupted, waiting for background work, the agent's
+#                        last words: #549); pull requests with red, running
+#                        and green checks and a merged one (#550), Codex with a subagent
+#                        that has just started (#551), in the theme and a light one
+#   tests/looks DIR wartezeit  only the waiting time (#547): the pop-up of a prompt
+#                        in the terminal for 6 min, the row "wartet vielleicht seit
+#                        7 min im Terminal", the reminder after 5 min (the real
+#                        --prune), its switch in the settings, Codex asking in its window
+#                        (#551) and Claude ending its round with a question (#552), in the theme and a light one
+#   tests/looks DIR ablehnen  only deny with a reason (#548): Claude's request with
+#                        "Mit Grund ablehnen …", its text field with "Ablehnen und
+#                        stoppen", the confirmation, and Codex's request without
+#                        it, in the theme and a light one
 #   LOOKS_LANG=en tests/looks DIR …   the texts in English (default German)
 #   LOOKS_ZOOM=1.05 tests/looks DIR …  a fixed zoom (default automatic; for a headless FALLBACK monitor)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ $# -eq 1 || ( $# -eq 2 && ( $2 == wetter || $2 == start || $2 == ki || $2 == icons || $2 == fuerdich || $2 == buendel || $2 == spaet || $2 == aelter || $2 == rueckfragen || $2 == agents ) ) ]] || { sed -n '2,68p' "$0"; exit 1; }
+[[ $# -eq 1 || ( $# -eq 2 && ( $2 == wetter || $2 == start || $2 == ki || $2 == icons || $2 == fuerdich || $2 == buendel || $2 == spaet || $2 == aelter || $2 == rueckfragen || $2 == agents || $2 == wartezeit || $2 == ablehnen ) ) ]] || { sed -n '2,80p' "$0"; exit 1; }
 mode=${2-}
 out=$(realpath -m "$1")
 mkdir -p "$out"
@@ -682,6 +694,90 @@ rueckfragen_looks() {
 }
 # The overview under "Agents" (#403). The sessions go straight into state.json
 # (the hook's fields, times from now), so every scene is the same each run.
+wartezeit_looks() {
+  edge=top
+  local theme run=$XDG_RUNTIME_DIR/omarchy-buddy
+  ipc omarchy-buddy.looks bar true >/dev/null
+  no_news
+  jq -nc '{session_id: "looks-1", cwd: "/tmp/insel", hook_event_name: "SessionEnd"}' | bin/omarchy-buddy-hook --codex >/dev/null
+  put() {  # id → fields, times as seconds ago; reminded already unless "due"
+    jq -n --argjson now "$(date +%s)" "$1"' | with_entries(.key |= "buddy-test-wz-" + .) | map_values(
+      {agent: "claude", origin: "terminal", cwd: "/tmp/Projects/companion", state: "needs", tool: "Bash", detail: "rm -rf build/",
+       running: [], last: [], trail: [], since: 900} + .
+      | .updated = $now - .updated | .waits_since = $now - .waits_since | .since = $now - .since
+      | if .due then del(.due) else .reminded = .waits_since end)' >"$run/state.json.looks"
+    flock "$run/lock" mv "$run/state.json.looks" "$run/state.json"
+    sleep 0.6
+  }
+  both() { for theme in dunkel hell; do colors "$theme"; shot "wartezeit-$theme-$1"; done; }
+  local task
+  task=$(L "Build-Ordner aufräumen" "Clean up the build folder")
+  # 1. A prompt in the terminal, the countdown long over: since when it waits.
+  put "{a: {prompt: \"$task\", updated: 30, waits_since: 360}}"
+  sleep 1; calm
+  both 1-karte
+  # 2. No hook event for 2 min: a row under "Agents", with the time.
+  put "{a: {prompt: \"$task\", updated: 200, waits_since: 420}}"
+  ipc omarchy-buddy open >/dev/null; sleep 1
+  both 2-zeile
+  # 3. 5 min without an answer: the reminder, once (the real --prune).
+  ipc omarchy-buddy close >/dev/null
+  put "{a: {prompt: \"$task\", updated: 200, waits_since: 301, due: true}}"
+  bin/omarchy-buddy-hook --prune; sleep 0.5
+  both 3-erinnerung
+  # 4. Its switch in the settings.
+  probe testForget >/dev/null
+  ipc omarchy-buddy open >/dev/null; probe testSettingsPage true >/dev/null
+  both 4-einstellung
+  probe testSettingsPage false >/dev/null; ipc omarchy-buddy close >/dev/null
+  # 5. Codex asks in its window (#551): "fragt dich", the question, "Zum Fenster".
+  put "{c: {agent: \"codex\", cwd: \"/tmp/Projects/buecher\", tool: \"AskUserQuestion\", detail: \"$(L "Welche Farbe sollen die Buttons bekommen?" "Which colour should the buttons get?")\",
+            prompt: \"$(L "Buttons neu einfärben" "Recolour the buttons")\", updated: 5, waits_since: 5}}"
+  sleep 1; calm
+  both 5-codex-fragt
+  # 6. Claude's last words end with a question (#552): "fragt dich" too; 7. its row after 2 min.
+  local asks
+  asks=$(L "Alles gebaut und getestet. Soll ich den Zweig nach main mergen?" "All built and tested. Shall I merge the branch into main?")
+  put "{q: {tool: \"AskUserQuestion\", detail: \"$asks\", reply: \"$asks\", prompt: \"$task\", updated: 5, waits_since: 5}}"
+  sleep 1; calm
+  both 6-frage-am-ende
+  put "{q: {tool: \"AskUserQuestion\", detail: \"$asks\", reply: \"$asks\", prompt: \"$task\", updated: 200, waits_since: 200}}"
+  ipc omarchy-buddy open >/dev/null; sleep 1
+  both 7-frage-zeile
+  ipc omarchy-buddy close >/dev/null
+}
+
+# Deny with a reason, deny and stop (#548): Claude only.
+ablehnen_looks() {
+  edge=top
+  local theme g
+  ipc omarchy-buddy.looks bar true >/dev/null
+  no_news
+  jq -nc '{session_id: "looks-1", cwd: "/tmp/insel", hook_event_name: "SessionEnd"}' | bin/omarchy-buddy-hook --codex >/dev/null
+  ask() {  # session [hook args]: a permission request waits in the background
+    local s=$1; shift
+    jq -nc --arg s "buddy-test-ab-$s" '{session_id: $s, cwd: "/tmp/Projects/companion", hook_event_name: "PermissionRequest",
+      tool_name: "Bash", tool_input: {command: "rm -rf build/"}}' | bin/omarchy-buddy-hook "$@" >/dev/null 2>&1 &
+  }
+  both() { for theme in dunkel hell; do colors "$theme"; shot "ablehnen-$theme-$1"; done; }
+  ask a; sleep 1; calm
+  both 1-claude
+  [[ $(probe testClick "$(L "Mit Grund ablehnen …" "Deny with reason …")" buddy-test-ab-a) == ok ]] || echo "„Mit Grund ablehnen …“ nicht klickbar" >&2
+  both 2-grund
+  colors dunkel; sleep 0.5; g=$(area)
+  probe testClick "$(L "Ablehnen und stoppen" "Deny and stop")" buddy-test-ab-a >/dev/null; sleep 0.25; grim -g "$g" "$out/ablehnen-dunkel-3-gestoppt.png"
+  sleep 2
+  [[ $(probe state | jq -r '.ask.session // ""') == "" ]] || echo "„Ablehnen und stoppen“: Freigabe noch offen" >&2
+  ask b; sleep 1; calm
+  probe testClick "$(L "Mit Grund ablehnen …" "Deny with reason …")" buddy-test-ab-b >/dev/null; sleep 0.3
+  [[ $(probe testType "$(L "Nimm lieber rg statt grep" "Use rg instead of grep")" buddy-test-ab-b) == ok ]] || echo "Grund nicht tippbar" >&2
+  sleep 2
+  [[ $(probe state | jq -r '.ask.session // ""') == "" ]] || echo "Mit Grund: Freigabe noch offen" >&2
+  ask c --codex; sleep 1; calm
+  both 4-codex
+  probe testClick "$(L Ablehnen Deny)" buddy-test-ab-c >/dev/null
+  for s in a b c; do jq -nc --arg s "buddy-test-ab-$s" '{session_id: $s, cwd: "/tmp", hook_event_name: "SessionEnd"}' | bin/omarchy-buddy-hook >/dev/null; done
+}
 agents_looks() {
   edge=top
   local theme run=$XDG_RUNTIME_DIR/omarchy-buddy win
@@ -719,7 +815,7 @@ agents_looks() {
         trail: [{tool: "Edit", detail: "/x/lib/hook.py", agent: ""}, {tool: "Read", detail: "/x/tests/hook-test.py", agent: "Explore", aid: "e2"},
                 {tool: "Read", detail: "/x/shell/views/SessionList.qml", agent: ""}, {tool: "Bash", detail: "node --test tests/session-logic.test.js", agent: ""}]}'
   done_='{root: "'$P'/companion", cwd: "'$W'/companion/karte-400-tests", worktree: true, branch: "karte-400-tests", state: "done", updated: 735, since: 2000, prompt: "'$t3'",
-          trail: [{tool: "Bash", detail: "tests/live", agent: ""}, {tool: "Bash", detail: "git commit -m \"#400\"", agent: ""}, {tool: "Bash", detail: "vk done 400", agent: ""}]}'
+          trail: [{tool: "Bash", detail: "tests/live", agent: "", failed: true}, {tool: "Bash", detail: "git commit -m \"#400\"", agent: ""}, {tool: "Bash", detail: "vk done 400", agent: ""}]}'
   web='{agent: "codex", root: "'$P'/website", cwd: "'$W'/website/karte-334", worktree: true, branch: "karte-334", prompt: "'$t4'", since: 40,
          trail: [{tool: "Read", detail: "/x/docker-compose.yml", agent: ""}, {tool: "Bash", detail: "grep -rn spotify compose/", agent: ""}]}'
   work='{root: "/home/alex/Work", branch: "", state: "done", updated: 190, since: 400, prompt: "'$t5'", trail: [{tool: "Bash", detail: "ip -4 -br a", agent: ""}]}'
@@ -731,7 +827,7 @@ agents_looks() {
   # 2. Three projects, as in the card's sketch.
   scene "{a: $main, b: $wt, c: $done_, d: $web, e: $work}"
   both 2-drei-projekte
-  # 3. A row unfolded to its last steps (and a resting one).
+  # 3. A row unfolded to its last steps (and a resting one, with a failed step: #546).
   [[ $(probe testClick karte-402-agents buddy-test-ag-b) == ok ]] || echo "Zeile karte-402-agents nicht klickbar" >&2
   probe testClick karte-400-tests buddy-test-ag-c >/dev/null
   both 3-aufgeklappt
@@ -761,10 +857,27 @@ agents_looks() {
           f: {root: \"$P/website\", state: \"working\", updated: 900, since: 1500, prompt: \"$t4\"},
           g: {root: \"$P/buecher\", agent: \"codex\", state: \"interrupted\", updated: 100, prompt: \"$(L "Ausleihliste sortieren" "Sort the lending list")\"},
           h: {root: \"$P/dotfiles\", state: \"done\", updated: 30, error: true, error_text: \"$(L "Limit erreicht" "Limit reached")\", prompt: \"$t1\"},
-          i: {root: \"$P/notizen\", state: \"idle\", updated: 600}}"
+          i: {root: \"$P/notizen\", state: \"idle\", updated: 600},
+          j: {root: \"$P/kalender\", state: \"pending\", updated: 300, prompt: \"$t5\", reply: \"$(L "Der Build läuft im Hintergrund; ich melde mich, sobald er durch ist." "The build runs in the background; I will report once it is through.")\"},
+          k: {root: \"$P/rezepte\", state: \"done\", updated: 50, prompt: \"$t5\", reply: \"$(L "Soll ich die alten Einträge auch gleich löschen?" "Shall I delete the old entries as well?")\"}}"
   both 6-nur-ruhende
+  # 7. Pull requests (#550): red checks on a finished worktree (braucht dich), running, green, merged.
+  scene "{a: $main, b: $wt, c: $done_, d: $web,
+          f: ($more + {cwd: \"$W/companion/karte-395\", branch: \"karte-395\", updated: 300})}"
+  sleep 1  # the real helper's answer first (none: no such repositories), then these
+  probe testPrs "$(jq -nc --arg c "$P/companion" --arg w "$P/website" '{
+    ($c + "\nkarte-402-agents"): {number: 41, state: "OPEN", url: "https://github.com/alex/companion/pull/41", checks: ["SUCCESS", "IN_PROGRESS"]},
+    ($c + "\nkarte-400-tests"): {number: 40, state: "OPEN", url: "https://github.com/alex/companion/pull/40", checks: ["SUCCESS", "FAILURE"]},
+    ($c + "\nkarte-395"): {number: 39, state: "MERGED", url: "https://github.com/alex/companion/pull/39", checks: []},
+    ($w + "\nkarte-334"): {number: 7, state: "OPEN", url: "https://github.com/alex/website/pull/7", checks: ["SUCCESS"]}}')" >/dev/null
+  both 7-pull-requests
+  # 8. Codex with a subagent that has just started (#551): it shows before its first step.
+  scene "{a: {root: \"$P/buecher\", agent: \"codex\", since: 120, prompt: \"$(L "Ausleihliste sortieren" "Sort the lending list")\",
+              running: [{id: \"1\", tool: \"Bash\", detail: \"git status\", agent: \"\"}],
+              last: [{tool: \"\", detail: \"\", agent: \"Subagent\", aid: \"c1\", at: 400, live: true}]}}"
+  both 8-codex-subagent
   echo '{}' >"$run/state.json"
 }
-case $mode in agents) agents_looks ;; rueckfragen) rueckfragen_looks ;; aelter) aelter_looks ;; spaet) spaet_looks ;; wetter) weather_looks ;; start) start_looks ;; ki) ki_looks ;; icons) icons_looks ;; fuerdich) fuerdich_looks ;; buendel) buendel_looks ;; *) all_looks ;; esac
+case $mode in ablehnen) ablehnen_looks ;; wartezeit) wartezeit_looks ;; agents) agents_looks ;; rueckfragen) rueckfragen_looks ;; aelter) aelter_looks ;; spaet) spaet_looks ;; wetter) weather_looks ;; start) start_looks ;; ki) ki_looks ;; icons) icons_looks ;; fuerdich) fuerdich_looks ;; buendel) buendel_looks ;; *) all_looks ;; esac
 grep -iE 'error|warn' "$box/log" | grep -v 'portal' >&2 || true
 echo "Fotos in $out"

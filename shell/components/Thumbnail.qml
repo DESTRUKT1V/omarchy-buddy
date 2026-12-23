@@ -34,7 +34,7 @@ Item {
     source: Covers.source(thumb.source)
     sourceSize.width: thumb.size * 2; sourceSize.height: thumb.size * 2
     fillMode: Image.PreserveAspectFit
-    asynchronous: true
+    asynchronous: !String(source).startsWith("image://")  // #541, omarchy#16176
     smooth: true
     visible: false
   }

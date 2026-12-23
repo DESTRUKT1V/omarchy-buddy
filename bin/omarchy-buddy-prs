@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+# The pull request of each branch the island's agents work on (#550), with
+# its checks, for the "Agents" overview (shell/PrLogic.js). The island runs
+# it every two minutes while it shows such a branch.
+#
+# stdin: [{"key": K, "root": MAIN-CHECKOUT, "branch": B}, …] (PrLogic.targets)
+# stdout: {K: {"number": N, "state": "OPEN", "url": …, "checks": ["SUCCESS", …]}, …}
+#
+# Only for a main checkout whose "origin" is on github.com, read from its
+# .git/config; gh is never run inside a repository (its config could run
+# commands, #228) but from / with --repo OWNER/REPO. Without gh or a
+# signed-in account gh fails and the branch is left out. Each answer is
+# bounded in size and time; the link is built here, never taken from GitHub.
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
+import buddy  # noqa: E402
+
+ASK_MAX = 12          # branches per run
+IN_MAX = 64 * 1024    # bytes of stdin
+CONFIG_MAX = 64 * 1024
+OUT_MAX = 64 * 1024   # bytes of one gh answer
+try:  # per gh call; tests/prs-test.py shortens it
+    SECONDS = max(0.5, min(15.0, float(os.environ.get("OMARCHY_BUDDY_PRS_SECONDS") or 15)))
+except ValueError:
+    SECONDS = 15.0
+CHECKS_MAX = 100
+REMOTE = re.compile(r"^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                    r"([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$")
+# One result per check: a check run's conclusion, else a status's state or a run's status.
+JQ = ('{number, state, checks: [.statusCheckRollup[]? | if (.conclusion // "") != "" '
+      'then .conclusion else (.state // .status // "") end]}')
+
+
+def github_repo(root):
+    """OWNER/REPO of origin when it is on github.com, else None.
+    shortcut: only "origin" and no insteadOf; a fork's upstream is not asked."""
+    for path in (os.path.join(root, ".git", "config"), os.path.join(root, "config")):  # (a bare repo: its config)
+        try:
+            with buddy.open_regular(path, errors="replace") as f:
+                text = f.read(CONFIG_MAX)
+        except OSError:
+            continue
+        section = ""
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith("["):
+                section = line
+            elif section == '[remote "origin"]':
+                m = re.match(r"url\s*=\s*(.+)$", line)
+                if m:
+                    m = REMOTE.match(m.group(1).strip().strip('"'))
+                    return f"{m.group(1)}/{m.group(2)}" if m else None
+        return None
+    return None
+
+
+def gh(args):
+    """gh's output, at most OUT_MAX bytes within SECONDS; None on any failure."""
+    env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", NO_COLOR="1")
+    try:
+        p = subprocess.Popen(["gh"] + args, cwd="/", env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return None
+
+    def kill():  # the whole group: a child of gh could hold the pipe open
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    timer = threading.Timer(SECONDS, kill)
+    timer.start()
+    try:
+        out = p.stdout.read(OUT_MAX + 1)
+        if len(out) > OUT_MAX:
+            kill()
+        code = p.wait()
+    finally:
+        timer.cancel()
+        p.stdout.close()
+    return out.decode("utf-8", "replace") if code == 0 and len(out) <= OUT_MAX else None
+
+
+def pr(target):
+    root, branch = target.get("root"), target.get("branch")
+    if not isinstance(root, str) or not isinstance(branch, str) or not branch or branch.startswith("-"):
+        return None
+    repo = github_repo(root)
+    if not repo:
+        return None
+    out = gh(["pr", "view", "--repo", repo, "--json", "number,state,statusCheckRollup", "--jq", JQ, "--", branch])
+    try:
+        data = json.loads(out or "")
+        number = data["number"]
+    except (ValueError, TypeError, KeyError):
+        return None
+    if not isinstance(number, int) or number <= 0 or not isinstance(data.get("checks"), list):
+        return None
+    return {"number": number, "state": str(data.get("state"))[:20], "url": f"https://github.com/{repo}/pull/{number}",
+            "checks": [str(c)[:40] for c in data["checks"][:CHECKS_MAX]]}
+
+
+def main():
+    try:
+        targets = json.loads(sys.stdin.read(IN_MAX))
+    except ValueError:
+        targets = []
+    targets = [t for t in targets if isinstance(t, dict) and isinstance(t.get("key"), str)][:ASK_MAX] if isinstance(targets, list) else []
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(pr, targets))
+    print(json.dumps({t["key"]: p for t, p in zip(targets, found) if p}))
+
+
+if __name__ == "__main__":
+    main()
